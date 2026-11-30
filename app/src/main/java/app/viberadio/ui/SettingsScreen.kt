@@ -1296,13 +1296,13 @@ private fun PodcastSettingsList(
                 label = stringResource(R.string.settings_podcast_order),
                 value = stringResource(
                     if (order == app.viberadio.podcasts.PodcastOrder.REMAINING) R.string.settings_podcast_order_remaining
-                    else R.string.settings_podcast_order_feed,
+                    else R.string.settings_podcast_order_published,
                 ),
                 isDefault = order == app.viberadio.podcasts.PodcastOrder.DEFAULT,
                 onClick = {
                     onOrder(
-                        if (order == app.viberadio.podcasts.PodcastOrder.FEED) app.viberadio.podcasts.PodcastOrder.REMAINING
-                        else app.viberadio.podcasts.PodcastOrder.FEED,
+                        if (order == app.viberadio.podcasts.PodcastOrder.PUBLISHED) app.viberadio.podcasts.PodcastOrder.REMAINING
+                        else app.viberadio.podcasts.PodcastOrder.PUBLISHED,
                     )
                 },
             )

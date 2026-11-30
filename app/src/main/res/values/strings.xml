@@ -186,9 +186,9 @@
     <string name="settings_podcast_folder_none">None</string>
     <string name="settings_podcast_folder_hint">Audio files in this folder, and the folders inside it, play as one podcast show instead of songs. It’s on the podcast page, oldest file first, and stays off the music channels.</string>
     <string name="settings_podcast_order">Order within a priority</string>
-    <string name="settings_podcast_order_feed">Feed order</string>
+    <string name="settings_podcast_order_published">Oldest published first</string>
     <string name="settings_podcast_order_remaining">Shortest left first</string>
-    <string name="settings_podcast_order_hint">When shows share a priority, their episodes are mixed rather than played show by show: in feed order (each show's oldest first, shows taking turns), or by time left to listen (shortest first). Tap to switch.</string>
+    <string name="settings_podcast_order_hint">When shows share a priority, their episodes are mixed rather than played show by show: by publication date (oldest first), or by time left to listen (shortest first). Tap to switch.</string>
     <string name="settings_podcast_downloads">Episodes kept on the device</string>
     <string name="settings_podcast_downloads_hint">How many upcoming episodes are downloaded ahead, so they play without a connection and show their length. 0 streams everything. Played episodes are never kept.</string>
     <string name="settings_podcast_limit">Storage limit</string>
