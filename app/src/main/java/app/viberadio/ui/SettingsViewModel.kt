@@ -122,6 +122,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         .map { tracks -> tracks?.let { FolderTree.known(FolderTree.counts(it)) - "" }.orEmpty() }
         .flowOn(Dispatchers.Default)
 
+    /** Settings → Podcasts: how episodes of the same priority are ordered across shows. */
+    val podcastOrder: StateFlow<app.viberadio.podcasts.PodcastOrder> = container.podcastRepository.library
+        .map { it.order }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), container.podcastRepository.library.value.order)
+
+    fun setPodcastOrder(order: app.viberadio.podcasts.PodcastOrder) = container.podcastRepository.setOrder(order)
+
     /** Settings → Podcasts → Podcast folder. */
     val podcastFolder: StateFlow<PodcastFolderUi> = combine(scannedFolders, container.podcastFolder.folder) { folders, chosen ->
         val choices = (folders + PodcastFolder.DEFAULT_PATH + listOfNotNull(chosen.path)).sortedBy { it.lowercase() }

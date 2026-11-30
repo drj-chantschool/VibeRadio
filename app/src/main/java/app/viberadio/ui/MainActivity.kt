@@ -148,6 +148,7 @@ class MainActivity : ComponentActivity() {
         val podcastGap by viewModel.podcastGap.collectAsStateWithLifecycle()
         val podcastFolder by viewModel.podcastFolder.collectAsStateWithLifecycle()
         val podcastDownloads by viewModel.podcastDownloads.collectAsStateWithLifecycle()
+        val podcastOrder by viewModel.podcastOrder.collectAsStateWithLifecycle()
         val podcastStorageLimit by viewModel.podcastStorageLimit.collectAsStateWithLifecycle()
         val podcastPreloading by viewModel.podcastPreloading.collectAsStateWithLifecycle()
         val separation by viewModel.separation.collectAsStateWithLifecycle()
@@ -224,6 +225,8 @@ class MainActivity : ComponentActivity() {
             onPodcastFolder = viewModel::setPodcastFolder,
             podcastDownloads = podcastDownloads,
             onPodcastDownloads = viewModel::setPodcastDownloads,
+            podcastOrder = podcastOrder,
+            onPodcastOrder = viewModel::setPodcastOrder,
             podcastStorageLimit = podcastStorageLimit,
             onPodcastStorageLimit = viewModel::setPodcastStorageLimit,
             podcastPreloading = podcastPreloading,

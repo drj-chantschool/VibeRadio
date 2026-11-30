@@ -201,6 +201,8 @@ class PodcastRepository(
         mutate(syncDownloads = false) { it.withSpeed(feedUrl, speed) }
 
     /** Reorders the queue, so downloads follow the new up next. */
+    fun setOrder(order: PodcastOrder) = mutate { it.withOrder(order) }
+
     fun setPriority(feedUrl: String, priority: Int) =
         mutate { it.withPriority(feedUrl, priority) }
 
