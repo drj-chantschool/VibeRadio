@@ -11,7 +11,7 @@ package app.viberadio.podcasts
  * after another in the show list's order, so a back catalogue plays in order. Each show's priority
  * comes before all of that: a show on a lower priority plays all its unplayed episodes before
  * a show on a higher one. Within a priority the episodes of all its shows are interleaved by
- * [PodcastOrder] (oldest published first, or least time remaining first), not grouped by show. Marking older episodes played is how the user skips a back
+ * [PodcastOrder] (by feed position (each show's oldest first, shows taking turns), or least time remaining first), not grouped by show. Marking older episodes played is how the user skips a back
  * catalogue they don't want.
  */
 data class PodcastLibrary(
@@ -66,6 +66,10 @@ data class PodcastLibrary(
     private fun ordered(unplayed: List<Episode>): List<Episode> {
         val priorities = podcasts.associate { it.feedUrl to it.priority }
         val showOrder = podcasts.withIndex().associate { (i, p) -> p.feedUrl to i }
+        // Position from the end of its show's feed among the unplayed: 0 is the show's next episode.
+        val feedRank = HashMap<String, Int>()
+        val seen = HashMap<String, Int>()
+        unplayed.asReversed().forEach { feedRank[it.id] = seen.merge(it.feedUrl, 1, Int::plus)!! - 1 }
         // The sort is stable, so reversing first leaves each show's episodes last-in-feed first.
         // Within a priority, episodes interleave across shows by the chosen order.
         return unplayed.asReversed().sortedWith(
@@ -73,7 +77,7 @@ data class PodcastLibrary(
                 .thenByDescending { (positions[it.id] ?: 0L) > 0L }
                 .thenBy {
                     when (order) {
-                        PodcastOrder.PUBLISHED -> it.publishedMs
+                        PodcastOrder.FEED -> feedRank.getValue(it.id).toLong()
                         // Unknown length goes last.
                         PodcastOrder.REMAINING -> it.durationMs?.takeIf { d -> d > 0 }
                             ?.let { d -> (d - (positions[it.id] ?: 0L)).coerceAtLeast(0L) } ?: Long.MAX_VALUE
