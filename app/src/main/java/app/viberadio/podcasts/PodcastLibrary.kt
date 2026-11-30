@@ -10,7 +10,8 @@ package app.viberadio.podcasts
  * resumes it), then each show from the end of its feed (its oldest) towards the top, one show
  * after another in the show list's order, so a back catalogue plays in order. Each show's priority
  * comes before all of that: a show on a lower priority plays all its unplayed episodes before
- * a show on a higher one. Marking older episodes played is how the user skips a back
+ * a show on a higher one. Within a priority the episodes of all its shows are interleaved by
+ * [PodcastOrder] (oldest published first, or least time remaining first), not grouped by show. Marking older episodes played is how the user skips a back
  * catalogue they don't want.
  */
 data class PodcastLibrary(
@@ -25,6 +26,8 @@ data class PodcastLibrary(
      * it: marking an episode played by hand isn't hearing it. Kept for [HISTORY_MS] only.
      */
     val heard: Map<String, Long> = emptyMap(),
+    /** How episodes of the same priority are ordered, whichever show they belong to. */
+    val order: PodcastOrder = PodcastOrder.DEFAULT,
 ) {
     private val episodesById: Map<String, Episode> by lazy { episodes.associateBy { it.id } }
 
@@ -64,9 +67,18 @@ data class PodcastLibrary(
         val priorities = podcasts.associate { it.feedUrl to it.priority }
         val showOrder = podcasts.withIndex().associate { (i, p) -> p.feedUrl to i }
         // The sort is stable, so reversing first leaves each show's episodes last-in-feed first.
+        // Within a priority, episodes interleave across shows by the chosen order.
         return unplayed.asReversed().sortedWith(
             compareBy<Episode> { priorities[it.feedUrl] ?: PodcastPriority.DEFAULT }
                 .thenByDescending { (positions[it.id] ?: 0L) > 0L }
+                .thenBy {
+                    when (order) {
+                        PodcastOrder.PUBLISHED -> it.publishedMs
+                        // Unknown length goes last.
+                        PodcastOrder.REMAINING -> it.durationMs?.takeIf { d -> d > 0 }
+                            ?.let { d -> (d - (positions[it.id] ?: 0L)).coerceAtLeast(0L) } ?: Long.MAX_VALUE
+                    }
+                }
                 .thenBy { showOrder[it.feedUrl] ?: Int.MAX_VALUE },
         )
     }
@@ -204,6 +216,8 @@ data class PodcastLibrary(
     fun withSpeed(feedUrl: String, speed: Float): PodcastLibrary = copy(
         podcasts = podcasts.map { if (it.feedUrl != feedUrl) it else it.copy(speed = PodcastSpeeds.snap(speed)) },
     )
+
+    fun withOrder(order: PodcastOrder): PodcastLibrary = copy(order = order)
 
     fun withPriority(feedUrl: String, priority: Int): PodcastLibrary = copy(
         podcasts = podcasts.map { if (it.feedUrl != feedUrl) it else it.copy(priority = PodcastPriority.clamp(priority)) },

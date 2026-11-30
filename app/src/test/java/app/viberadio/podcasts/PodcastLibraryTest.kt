@@ -41,16 +41,43 @@ class PodcastLibraryTest {
     }
 
     @Test
-    fun `queue follows the feed's order, not the dates`() {
-        // Dates say 9 is the newest, but the feed lists it last, so it plays first.
+    fun `queue follows the dates, undated episodes keep the feed's order`() {
         val odd = PodcastLibrary().withFeed(showA, feed("A", 1, 9, 5), nowMs = 100)
-        assertEquals(listOf("A 5", "A 9", "A 1"), odd.queue(PodcastChannels.PODCASTS_ID).map { it.title })
+        assertEquals(listOf("A 1", "A 5", "A 9"), odd.queue(PodcastChannels.PODCASTS_ID).map { it.title })
+        val undated = PodcastLibrary().withFeed(
+            showA,
+            Feed("A", listOf("x", "y", "z").map { FeedItem(guid = it, title = it, publishedMs = 0, audioUrl = "https://x/$it.mp3", durationMs = null) }),
+            nowMs = 100,
+        )
+        assertEquals(listOf("z", "y", "x"), undated.queue(PodcastChannels.PODCASTS_ID).map { it.title })
         assertEquals(listOf("A 1", "A 9", "A 5"), odd.episodesOf(showA).map { it.title })
     }
 
     @Test
     fun `queue is oldest first across shows`() {
         assertEquals(listOf("A 1", "A 2", "A 3", "B 4", "B 5"), library.queue(PodcastChannels.PODCASTS_ID).map { it.title })
+    }
+
+    @Test
+    fun `same priority episodes are mixed by publish date, not grouped by show`() {
+        val lib = PodcastLibrary()
+            .withFeed(showA, feed("A", 6, 2), nowMs = 100)
+            .withFeed(showB, feed("B", 5, 1), nowMs = 100)
+        assertEquals(listOf("B 1", "A 2", "B 5", "A 6"), lib.queue(PodcastChannels.PODCASTS_ID).map { it.title })
+    }
+
+    @Test
+    fun `remaining order puts the shortest time left first, unknown length last`() {
+        fun item(g: String, mins: Long?, day: Int) =
+            FeedItem(guid = g, title = g, publishedMs = day * DAY, audioUrl = "https://x/$g.mp3", durationMs = mins?.let { it * 60_000 })
+        val lib = PodcastLibrary()
+            .withFeed(showA, Feed("A", listOf(item("a-long", 60, 1), item("a-short", 10, 4))), nowMs = 100)
+            .withFeed(showB, Feed("B", listOf(item("b-unknown", null, 2), item("b-mid", 30, 3))), nowMs = 100)
+            .withOrder(PodcastOrder.REMAINING)
+        assertEquals(listOf("a-short", "b-mid", "a-long", "b-unknown"), lib.queue(PodcastChannels.PODCASTS_ID).map { it.title })
+        // 55 of 60 minutes heard: only 5 left, but a started episode is still first anyway.
+        val resumed = lib.withPosition(EpisodeIds.of(showA, "a-long"), 55 * 60_000L)
+        assertEquals("a-long", resumed.queue(PodcastChannels.PODCASTS_ID).first().title)
     }
 
     @Test

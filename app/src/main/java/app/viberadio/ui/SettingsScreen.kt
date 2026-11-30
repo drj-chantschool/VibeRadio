@@ -180,6 +180,9 @@ fun SettingsScreen(
     podcastDownloads: Int,
     /** Sets the number if it's allowed; false (nothing changed) if not. */
     onPodcastDownloads: (Int) -> Boolean,
+    /** Settings → Podcasts: order of same-priority episodes across shows. */
+    podcastOrder: app.viberadio.podcasts.PodcastOrder = app.viberadio.podcasts.PodcastOrder.DEFAULT,
+    onPodcastOrder: (app.viberadio.podcasts.PodcastOrder) -> Unit = {},
     /** Stop downloading once the kept episodes take this many bytes; null for no limit. */
     podcastStorageLimit: Long?,
     onPodcastStorageLimit: (Long?) -> Boolean,
@@ -295,7 +298,7 @@ fun SettingsScreen(
                 }
                 SettingsPage.Podcasts -> {
                     SettingsHeader(stringResource(R.string.settings_podcasts), onBack = { page = SettingsPage.Root })
-                    PodcastSettingsList(debug.developerMode, podcastFolder, onPodcastFolder, podcastDownloads, onPodcastDownloads, podcastStorageLimit, onPodcastStorageLimit, podcastPreloading, onPodcastPreload, podcastGap, onSelectGapRule, onGapParam, onRestoreGap)
+                    PodcastSettingsList(debug.developerMode, podcastFolder, onPodcastFolder, podcastOrder, onPodcastOrder, podcastDownloads, onPodcastDownloads, podcastStorageLimit, onPodcastStorageLimit, podcastPreloading, onPodcastPreload, podcastGap, onSelectGapRule, onGapParam, onRestoreGap)
                 }
                 SettingsPage.Debug -> {
                     SettingsHeader(stringResource(R.string.settings_debug), onBack = { page = SettingsPage.Root })
@@ -1252,6 +1255,8 @@ private fun PodcastSettingsList(
     developerMode: Boolean,
     folder: PodcastFolderUi,
     onFolder: (String?) -> Unit,
+    order: app.viberadio.podcasts.PodcastOrder,
+    onOrder: (app.viberadio.podcasts.PodcastOrder) -> Unit,
     downloads: Int,
     onDownloads: (Int) -> Boolean,
     storageLimit: Long?,
@@ -1282,6 +1287,27 @@ private fun PodcastSettingsList(
             )
             Text(
                 stringResource(R.string.settings_podcast_folder_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+            )
+            Rule()
+            FigureRow(
+                label = stringResource(R.string.settings_podcast_order),
+                value = stringResource(
+                    if (order == app.viberadio.podcasts.PodcastOrder.REMAINING) R.string.settings_podcast_order_remaining
+                    else R.string.settings_podcast_order_published,
+                ),
+                isDefault = order == app.viberadio.podcasts.PodcastOrder.DEFAULT,
+                onClick = {
+                    onOrder(
+                        if (order == app.viberadio.podcasts.PodcastOrder.PUBLISHED) app.viberadio.podcasts.PodcastOrder.REMAINING
+                        else app.viberadio.podcasts.PodcastOrder.PUBLISHED,
+                    )
+                },
+            )
+            Text(
+                stringResource(R.string.settings_podcast_order_hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp),

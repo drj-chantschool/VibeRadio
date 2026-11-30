@@ -133,6 +133,7 @@ class JsonPodcastStore(catalogFile: File, stateFile: File) : PodcastStore {
         put("played", JSONArray(library.played.toList()))
         put("positions", JSONObject().apply { library.positions.forEach { (id, ms) -> put(id, ms) } })
         put("heard", JSONObject().apply { library.heard.forEach { (id, ms) -> put(id, ms) } })
+        put("order", library.order.id)
     }
 
     private fun decodeCatalog(json: JSONObject): PodcastLibrary {
@@ -175,6 +176,8 @@ class JsonPodcastStore(catalogFile: File, stateFile: File) : PodcastStore {
             played = json.optJSONArray("played")?.strings()?.toSet().orEmpty(),
             positions = positions?.keys()?.asSequence()?.associateWith { positions.getLong(it) }.orEmpty(),
             heard = heard?.keys()?.asSequence()?.associateWith { heard.getLong(it) }.orEmpty(),
+            // Absent in files written before the queue order setting.
+            order = PodcastOrder.of(json.optString("order")),
         )
     }
 
