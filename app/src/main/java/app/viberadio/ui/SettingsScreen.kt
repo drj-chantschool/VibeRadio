@@ -2002,6 +2002,8 @@ private fun PodcastSettingsPreview() {
                 developerMode = true,
                 folder = PodcastFolderUi.EMPTY,
                 onFolder = {},
+                order = app.viberadio.podcasts.PodcastOrder.DEFAULT,
+                onOrder = {},
                 downloads = PodcastDownloadSettings.DEFAULT,
                 onDownloads = { true },
                 storageLimit = null,
