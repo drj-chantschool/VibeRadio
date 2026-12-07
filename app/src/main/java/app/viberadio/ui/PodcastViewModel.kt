@@ -190,6 +190,8 @@ class PodcastViewModel(application: Application) : AndroidViewModel(application)
 
     fun togglePlayed(episode: EpisodeUi) = podcasts.setPlayed(episode.id, !episode.played)
 
+    fun discard(episode: EpisodeUi) = podcasts.discard(episode.id)
+
     fun markOlderPlayed(episode: EpisodeUi) = podcasts.markOlderPlayed(episode.id)
 
     fun remove(feedUrl: String) = podcasts.unsubscribe(feedUrl)

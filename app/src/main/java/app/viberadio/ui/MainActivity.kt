@@ -300,6 +300,7 @@ class MainActivity : ComponentActivity() {
             onSetChannel = viewModel::setChannel,
             onSetPauseMusic = viewModel::setPauseMusic,
             onTogglePlayed = viewModel::togglePlayed,
+            onDiscard = viewModel::discard,
             onMarkOlderPlayed = viewModel::markOlderPlayed,
             onSetSpeed = viewModel::setSpeed,
             onSetPriority = viewModel::setPriority,

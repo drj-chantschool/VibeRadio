@@ -67,6 +67,16 @@ class PodcastOverlay(
         clear()
     }
 
+    /**
+     * Thrown out from the podcast page: stops without keeping its place (it's played now).
+     * Returns the episode's content length, 0 if unknown.
+     */
+    fun discard(): Long {
+        val duration = durationMs
+        clear()
+        return duration
+    }
+
     fun setPlayWhenReady(play: Boolean) {
         if (isActive && player.playWhenReady != play) player.playWhenReady = play
     }

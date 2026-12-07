@@ -3,7 +3,16 @@ package app.viberadio.ui
 import android.text.format.DateUtils
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
@@ -42,6 +51,8 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,12 +60,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -64,6 +81,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.annotation.StringRes
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.viberadio.R
 import app.viberadio.podcasts.PodcastPriority
@@ -74,6 +92,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /**
  * The podcast page (#20). More control than the song page, because podcasts are curated and
@@ -98,6 +118,8 @@ fun PodcastScreen(
     onSetChannel: (feedUrl: String, channelId: String, on: Boolean) -> Unit,
     onSetPauseMusic: (feedUrl: String, on: Boolean) -> Unit,
     onTogglePlayed: (EpisodeUi) -> Unit,
+    /** Swiped left in Up next, then the trash can: played, its download deleted, off the air if playing. */
+    onDiscard: (EpisodeUi) -> Unit,
     onMarkOlderPlayed: (EpisodeUi) -> Unit,
     onSetSpeed: (feedUrl: String, speed: Float) -> Unit,
     onSetPriority: (feedUrl: String, priority: Int) -> Unit,
@@ -157,7 +179,9 @@ fun PodcastScreen(
                     if (state.upNext.isEmpty()) {
                         item { Faint(stringResource(R.string.podcasts_nothing_queued)) }
                     } else {
-                        items(state.upNext, key = { "next:" + it.id }) { UpNextRow(it, onOpenEpisode) }
+                        items(state.upNext, key = { "next:" + it.id }) { episode ->
+                            SwipeToTrash(onTrash = { onDiscard(episode) }) { UpNextRow(episode, onOpenEpisode) }
+                        }
                     }
 
                     section(R.string.podcasts_history)
@@ -325,6 +349,97 @@ private fun UpNextRow(episode: EpisodeUi, onOpenEpisode: (String) -> Unit) {
         )
     }
 }
+
+/**
+ * A row that a leftward swipe slides aside to show a trash can behind it; tapping the can calls
+ * [onTrash]. Swiping right, or less than halfway, closes it. A rightward swipe on a closed row is
+ * left to the pager, so the row doesn't block turning the page. TalkBack gets the same as an action.
+ */
+@Composable
+private fun SwipeToTrash(onTrash: () -> Unit, content: @Composable () -> Unit) {
+    val label = stringResource(R.string.episode_discard)
+    val width = with(LocalDensity.current) { TrashWidth.toPx() }
+    val slide = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .semantics { customActions = listOf(CustomAccessibilityAction(label) { onTrash(); true }) },
+    ) {
+        if (slide.value < 0f) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(TrashWidth)
+                    .clickable(onClickLabel = label, onClick = onTrash),
+            ) { TrashCan(MaterialTheme.colorScheme.error) }
+        }
+        Box(
+            Modifier
+                .offset { IntOffset(slide.value.roundToInt(), 0) }
+                .background(MaterialTheme.colorScheme.background)
+                .pointerInput(width) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                            // Closed, only a leftward drag is ours; open, either way.
+                            if (over < 0f || slide.value < 0f) {
+                                change.consume()
+                                scope.launch { slide.snapTo((slide.value + over).coerceIn(-width, 0f)) }
+                            }
+                        } ?: return@awaitEachGesture
+                        horizontalDrag(start.id) { change ->
+                            val delta = change.positionChange().x
+                            change.consume()
+                            scope.launch { slide.snapTo((slide.value + delta).coerceIn(-width, 0f)) }
+                        }
+                        scope.launch { slide.animateTo(if (slide.value < -width / 2) -width else 0f) }
+                    }
+                },
+        ) { content() }
+    }
+}
+
+/** An outlined trash can, drawn like [Chevron] so its weight is ours. */
+@Composable
+private fun TrashCan(color: Color) {
+    Canvas(Modifier.size(width = 18.dp, height = 20.dp)) {
+        val stroke = 2.dp.toPx()
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val w = size.width
+        val h = size.height
+        val lidY = h * 0.2f
+        // Handle, lid, then the body narrowing to its foot, and two slats.
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.35f, lidY)
+                lineTo(w * 0.35f, stroke / 2)
+                lineTo(w * 0.65f, stroke / 2)
+                lineTo(w * 0.65f, lidY)
+            },
+            color,
+            style = style,
+        )
+        drawLine(color, Offset(stroke / 2, lidY), Offset(w - stroke / 2, lidY), stroke, StrokeCap.Round)
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.12f, lidY)
+                lineTo(w * 0.2f, h - stroke / 2)
+                lineTo(w * 0.8f, h - stroke / 2)
+                lineTo(w * 0.88f, lidY)
+            },
+            color,
+            style = style,
+        )
+        drawLine(color, Offset(w * 0.4f, h * 0.38f), Offset(w * 0.4f, h * 0.8f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.6f, h * 0.38f), Offset(w * 0.6f, h * 0.8f), stroke, StrokeCap.Round)
+    }
+}
+
+private val TrashWidth = 64.dp
 
 /** What was on air, and when: "Slow Radio · 2 hours ago · resumes". */
 @Composable
@@ -790,11 +905,11 @@ private val previewState = PodcastUiState(
 @Preview(name = "Light", showBackground = true)
 @Composable
 private fun PodcastScreenLightPreview() {
-    VibeRadioTheme(darkTheme = false) { PodcastScreen(previewState, false, {}, "a", {}, {}, {}, {}, { _, _, _ -> }, { _, _ -> }, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}) }
+    VibeRadioTheme(darkTheme = false) { PodcastScreen(previewState, false, {}, "a", {}, {}, {}, {}, { _, _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}) }
 }
 
 @Preview(name = "Dark", showBackground = true)
 @Composable
 private fun PodcastScreenDarkPreview() {
-    VibeRadioTheme(darkTheme = true) { PodcastScreen(previewState, false, {}, "a", {}, {}, {}, {}, { _, _, _ -> }, { _, _ -> }, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}) }
+    VibeRadioTheme(darkTheme = true) { PodcastScreen(previewState, false, {}, "a", {}, {}, {}, {}, { _, _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}) }
 }
