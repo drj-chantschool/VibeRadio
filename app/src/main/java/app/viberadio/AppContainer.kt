@@ -23,6 +23,7 @@ import app.viberadio.learning.Learner
 import app.viberadio.learning.LearningModels
 import app.viberadio.library.LibraryFolderSettings
 import app.viberadio.library.MediaStoreLibraryScanner
+import app.viberadio.library.mediaStoreAudioChanges
 import app.viberadio.library.PodcastFolder
 import app.viberadio.library.PodcastFolderSettings
 import app.viberadio.library.PrefsLibraryFolderStore
@@ -294,6 +295,17 @@ class AppContainer(context: Context) {
             }
         }
         appScope.launch { audioFeatures.index.drop(1).collect { repository.replace() } }
+        // A file added, changed or removed while the process lives rescans, once things settle, so the
+        // song channels and the podcast folder's show follow the device. Only once something has
+        // scanned: the first scan stays the UI's (or a job's) to start.
+        appScope.launch {
+            mediaStoreAudioChanges(appContext).collectLatest {
+                delay(RESCAN_QUIET_MS)
+                if (repository.state.value != ChannelRepository.State.NotScanned && AudioPermission.isGranted(appContext)) {
+                    runCatching { repository.refresh() }
+                }
+            }
+        }
         // The podcast folder's files become its show on the podcast page, after every scan and folder change.
         appScope.launch {
             combine(repository.scanned.filterNotNull(), podcastFolder.folder) { tracks, folder -> tracks to folder }
@@ -611,6 +623,9 @@ class AppContainer(context: Context) {
     private companion object {
         /** How long an export waits for a library scan already under way. */
         const val SCAN_WAIT_MS = 60_000L
+
+        /** How long MediaStore must stay quiet after a change before the library is rescanned. */
+        const val RESCAN_QUIET_MS = 5_000L
 
         /** A settings change is logged once it has stayed put this long, so a slider drag is one row. */
         const val SETTINGS_QUIET_MS = 1_000L
