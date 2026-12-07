@@ -206,6 +206,7 @@ class RadioSessionCallback(
                 handler.post(::topUpSongQueue)
             }
         }
+        scope.launch { podcasts.discarded.collect { handler.post { onEpisodeDiscarded(it) } } }
     }
 
     /** Call before releasing the players. */
@@ -512,6 +513,46 @@ class RadioSessionCallback(
         handler.post(::checkSchedule)
     }
 
+    /**
+     * [episodeId] was thrown out on the podcast page (already marked played): if it's on air, it
+     * goes off now, as if it had ended. Over the music, the music carries on and the gap rule
+     * counts what was heard; in the session player, the next queued item starts (the next episode
+     * at its start point, or the songs after a music podcast), else the queue is refilled.
+     */
+    private fun onEpisodeDiscarded(episodeId: String) {
+        val overlay = overlay
+        if (overlay != null && overlay.episodeId == episodeId) {
+            val durationMs = overlay.discard()
+            schedule.episodeEnded(durationMs, episodePlayedMs(), clock())
+            log(PodcastEvent.Kind.END, episodeId, "mode=overlay discarded=true content_ms=$durationMs")
+            logWait("episode_discarded")
+            handler.post(::topUpSongQueue)
+            return
+        }
+        val player = player ?: return
+        if (currentEpisodeId != episodeId || EpisodeMediaId.episodeId(player.currentMediaItem) != episodeId) return
+        // Stopped or finished: nothing on air to take off.
+        if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) return
+        val songChannel = currentChannelId?.let { repository.channel(it) }
+        if (!player.hasNextMediaItem()) {
+            // Ends it the way the last item in the queue ends (a music podcast's gap included).
+            // Nothing to follow it (no song channel to fall back to): it stops.
+            if (!queueEnded(episodeId, play = false)) player.stop()
+            return
+        }
+        if (songChannel != null) {
+            // A music podcast playing by itself: the songs after it are its gap. The seek isn't an
+            // automatic transition, so the end is reported here.
+            schedule.episodeEnded(currentEpisodeDurationMs, episodePlayedMs(), clock())
+            logWait("episode_discarded")
+        }
+        log(PodcastEvent.Kind.END, episodeId, "mode=${if (songChannel != null) "solo" else "channel"} discarded=true content_ms=$currentEpisodeDurationMs")
+        val next = player.currentMediaItemIndex + 1
+        val nextEpisode = EpisodeMediaId.episodeId(player.getMediaItemAt(next))
+        val start = nextEpisode?.let { podcasts.library.value.startPositionOf(it) } ?: 0L
+        player.seekTo(next, start)
+    }
+
     private fun onOverlayFailed(episodeId: String, error: PlaybackException) {
         schedule.episodeFailed(clock())
         log(PodcastEvent.Kind.FAIL, episodeId, "mode=overlay ${errorDetail(error)}")
@@ -615,13 +656,23 @@ class RadioSessionCallback(
         // The last item in the queue doesn't get an AUTO transition; it just ends.
         val endedEpisode = currentEpisodeId
         endedEpisode?.let(podcasts::finished)
-        val channelId = currentChannelId ?: return
+        queueEnded(endedEpisode)
+    }
+
+    /**
+     * The queue ran out, after [endedEpisode] if the last item was one: refills it, from the
+     * channel's songs, its next episodes, or the #4 fallback. [play] starts it; without, it keeps
+     * the player's play/pause. False if there was nothing to refill it with.
+     */
+    private fun queueEnded(endedEpisode: String?, play: Boolean = true): Boolean {
+        val player = player ?: return false
+        val channelId = currentChannelId ?: return false
         val songChannel = repository.channel(channelId)
         val next = if (songChannel != null) {
             songQueue(planner.onExhausted(songChannel, songChannels()))
         } else {
             podcastQueue(channelId)
-        } ?: return
+        } ?: return false
         log(PodcastEvent.Kind.QUEUE_END, endedEpisode, "next_channel=${next.channelId}")
         joiningMediaId = null
         fade?.stop()
@@ -644,7 +695,8 @@ class RadioSessionCallback(
         onChannelTuned(next.channelId)
         player.setMediaItems(next.items, 0, next.startPositionMs)
         player.prepare()
-        player.play()
+        if (play) player.play()
+        return true
     }
 
     /**

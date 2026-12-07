@@ -96,6 +96,7 @@
     <string name="episode_resumes_at">resumes at %1$s</string>
     <string name="episode_heard">On air %1$s</string>
     <string name="episode_details">Show details</string>
+    <string name="episode_discard">Mark played and delete</string>
     <string name="episode_no_description">No description in the feed.</string>
     <!-- Settings -->
     <string name="settings_title">Settings</string>

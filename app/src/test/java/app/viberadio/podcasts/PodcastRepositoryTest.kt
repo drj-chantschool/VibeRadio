@@ -4,6 +4,7 @@ import java.io.IOException
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,6 +60,22 @@ class PodcastRepositoryTest {
         assertEquals(listOf("https://show.example/4.mp3", "https://show.example/5.mp3"), downloadedUrls)
         assertFalse(downloader.file(EpisodeIds.of(feedUrl, "g1")).exists())
         assertTrue(store.saved!!.isPlayed(ep3))
+    }
+
+    @Test
+    fun `discarding an episode marks it played, deletes its download and announces it`() = runBlocking {
+        val repo = repository()
+        repo.subscribe(feedUrl)
+        val ep1 = EpisodeIds.of(feedUrl, "g1")
+        assertTrue(downloader.file(ep1).exists())
+        val announced = mutableListOf<String>()
+        val watcher = CoroutineScope(Dispatchers.Unconfined).launch { repo.discarded.collect { announced += it } }
+        repo.discard(ep1)
+        repo.discard("nope")
+        watcher.cancel()
+        assertTrue(repo.library.value.isPlayed(ep1))
+        assertFalse(downloader.file(ep1).exists())
+        assertEquals(listOf(ep1), announced)
     }
 
     @Test

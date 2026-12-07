@@ -4,8 +4,11 @@ import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -54,6 +57,14 @@ class PodcastRepository(
     private val refreshLock = Mutex()
     private val downloadRequests = Channel<Unit>(Channel.CONFLATED)
     private val preloadRequested = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private val _discarded = MutableSharedFlow<String>(extraBufferCapacity = 16)
+
+    /**
+     * Episodes thrown out from the podcast page ([discard]). The playback service moves off one
+     * that is on air; marking an episode played any other way leaves it to finish.
+     */
+    val discarded: SharedFlow<String> = _discarded.asSharedFlow()
 
     private val _preloading = MutableStateFlow(false)
 
@@ -215,6 +226,16 @@ class PodcastRepository(
         mutate(syncDownloads = false) { it.withPauseMusic(feedUrl, pause) }
 
     fun setPlayed(episodeId: String, played: Boolean) = mutate { it.withPlayed(episodeId, played) }
+
+    /**
+     * Swiped away in Up next: played, so its download is deleted on the next sync (a folder show's
+     * file is the user's own and stays), and taken off the air if it's playing.
+     */
+    fun discard(episodeId: String) {
+        if (_library.value.episode(episodeId) == null) return
+        setPlayed(episodeId, true)
+        _discarded.tryEmit(episodeId)
+    }
 
     fun markOlderPlayed(episodeId: String) = mutate { it.withOlderPlayed(episodeId) }
 
