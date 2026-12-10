@@ -55,6 +55,12 @@ data class PodcastEvent(
 
         /** The session player reported an error. */
         PLAYER_ERROR,
+
+        /**
+         * An episode's show is kept in sync with its feed, so its feed was fetched before the
+         * episode played: whether playback waited for it, and whether the episode was still there.
+         */
+        FEED_CHECK,
         ;
 
         val id: String get() = name.lowercase()
