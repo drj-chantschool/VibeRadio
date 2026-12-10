@@ -34,6 +34,10 @@ interface ChannelAiringStore {
  * Podcasts are not involved: an episode resumes where you left it, never at a wall-clock point,
  * so it is only marked played once it has actually been heard.
  *
+ * A song MediaStore gives no length (duration 0, e.g. FLAC deeper than 24 bits) is recorded with
+ * 0, which would read as already over; [learnDuration] puts in the length the player finds, even
+ * if it arrives before [record] (which waits on the content hash).
+ *
  * Pure apart from [store]: the airings are read into memory once ([load], or lazily) so tuning,
  * on the main thread, never touches the disk.
  */
@@ -48,6 +52,9 @@ class LiveRadio(
     data class TuneIn(val tracks: List<Track>, val resumeAtMs: Long?)
 
     private val airings = ConcurrentHashMap<String, ChannelAiring>()
+
+    /** Lengths learned before their airing was recorded: channel ID → (start, length). */
+    private val learned = HashMap<String, Pair<Long, Long>>()
 
     private val loaded by lazy {
         runCatching { store.readAll().forEach { airings[it.channelId] = it } }
@@ -78,11 +85,36 @@ class LiveRadio(
 
     /** Records that the song with [trackHash] started on [channelId] at [startedAtMs]. */
     suspend fun record(channelId: String, trackHash: String, durationMs: Long, startedAtMs: Long) {
-        val airing = ChannelAiring(channelId, trackHash, durationMs, startedAtMs)
         withContext(ioDispatcher) {
             load()
-            airings[channelId] = airing
+            val airing = synchronized(learned) {
+                val known = learned.remove(channelId)?.takeIf { it.first == startedAtMs }?.second
+                val length = if (durationMs <= 0 && known != null) known else durationMs
+                ChannelAiring(channelId, trackHash, length, startedAtMs).also { airings[channelId] = it }
+            }
             runCatching { store.put(airing) }
+        }
+    }
+
+    /**
+     * The player found that the song which started on [channelId] at [startedAtMs] runs
+     * [durationMs]; used where the recorded length is 0. Kept until [record] if that hasn't run yet.
+     */
+    suspend fun learnDuration(channelId: String, startedAtMs: Long, durationMs: Long) {
+        if (durationMs <= 0) return
+        withContext(ioDispatcher) {
+            load()
+            val updated = synchronized(learned) {
+                val airing = airings[channelId]
+                if (airing != null && airing.startedAtMs == startedAtMs) {
+                    if (airing.durationMs > 0) return@synchronized null
+                    airing.copy(durationMs = durationMs).also { airings[channelId] = it }
+                } else {
+                    learned[channelId] = startedAtMs to durationMs
+                    null
+                }
+            }
+            updated?.let { runCatching { store.put(it) } }
         }
     }
 }

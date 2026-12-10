@@ -113,6 +113,9 @@ class PlaybackService : MediaSessionService() {
                     container.liveRadio.record(channelId, hash, track.durationMs, startedAtMs)
                 }
             },
+            onSongDurationLearned = { channelId, startedAtMs, durationMs ->
+                container.appScope.launch { container.liveRadio.learnDuration(channelId, startedAtMs, durationMs) }
+            },
         )
         callback.attach(player, overlayPlayer, container.mix, container.overlayEpisode)
         // For diagnostics: what was on air when a setting changed.

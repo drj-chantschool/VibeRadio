@@ -111,4 +111,38 @@ class LiveRadioTest {
         now += 1
         assertNull(radio.onAir(channel))
     }
+
+    @Test
+    fun `a song with no MediaStore length is joined once the player learns its length`() {
+        val radio = radio()
+        val start = now - 60_000
+        runBlocking {
+            radio.record(channel.id, hashes.getValue(songs[1]), durationMs = 0, startedAtMs = start)
+            radio.learnDuration(channel.id, start, 900_000)
+        }
+        assertEquals(songs[1] to 60_000L, radio.onAir(channel))
+        assertEquals(900_000L, store.rows.getValue(channel.id).durationMs)
+    }
+
+    @Test
+    fun `a length learned before the airing is recorded is used by the record`() {
+        val radio = radio()
+        val start = now - 60_000
+        runBlocking {
+            radio.learnDuration(channel.id, start, 900_000)
+            radio.record(channel.id, hashes.getValue(songs[1]), durationMs = 0, startedAtMs = start)
+        }
+        assertEquals(songs[1] to 60_000L, radio.onAir(channel))
+    }
+
+    @Test
+    fun `a learned length for an earlier start is ignored`() {
+        val radio = radio()
+        runBlocking {
+            radio.learnDuration(channel.id, now - 120_000, 900_000)
+            radio.record(channel.id, hashes.getValue(songs[1]), durationMs = 0, startedAtMs = now - 60_000)
+            radio.learnDuration(channel.id, now - 120_000, 900_000)
+        }
+        assertNull(radio.onAir(channel))
+    }
 }
