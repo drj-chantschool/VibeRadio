@@ -120,6 +120,26 @@ class PodcastRepositoryTest {
     }
 
     @Test
+    fun `kept in sync, a dropped episode loses its download and goes off the air`() = runBlocking {
+        var current = feed
+        val repo = repository(FeedFetcher { current })
+        repo.subscribe(feedUrl)
+        repo.setSyncWithFeed(feedUrl, true)
+        val ep1 = EpisodeIds.of(feedUrl, "g1")
+        assertTrue(downloader.file(ep1).exists())
+        repo.onAir(ep1, 1_000)
+        val announced = mutableListOf<String>()
+        val watcher = CoroutineScope(Dispatchers.Unconfined).launch { repo.discarded.collect { announced += it } }
+        current = Feed("Show", feed.items.filter { it.guid != "g1" })
+        repo.refresh()
+        watcher.cancel()
+        assertEquals(null, repo.library.value.episode(ep1))
+        assertFalse(downloader.file(ep1).exists())
+        assertEquals(listOf(ep1), announced)
+        assertTrue(store.saved!!.podcast(feedUrl)!!.syncWithFeed)
+    }
+
+    @Test
     fun `playable uri prefers the local copy`() = runBlocking {
         val repo = repository()
         repo.subscribe(feedUrl)

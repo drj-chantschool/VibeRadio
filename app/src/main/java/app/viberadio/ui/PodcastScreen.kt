@@ -127,6 +127,8 @@ fun PodcastScreen(
     onRemove: (feedUrl: String) -> Unit,
     /** Saves a new feed link for a show; the callback gets null on success, else the message to show. */
     onChangeUrl: (feedUrl: String, input: String, onDone: (error: Int?) -> Unit) -> Unit = { _, _, _ -> },
+    /** "Keep in sync with the feed": episodes the feed drops are removed, played or not. */
+    onSetSyncWithFeed: (feedUrl: String, on: Boolean) -> Unit = { _, _ -> },
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
     var info by rememberSaveable { mutableStateOf<String?>(null) }
@@ -218,6 +220,16 @@ fun PodcastScreen(
                             }
                             item(key = "skip:" + show.feedUrl) {
                                 SkipIntroRow(show.skipIntroSeconds) { onSetSkipIntro(show.feedUrl, it) }
+                            }
+                            if (!show.local) {
+                                // A folder show follows its folder anyway.
+                                item(key = "sync:" + show.feedUrl) {
+                                    ShowSwitchRow(
+                                        R.string.podcasts_sync_with_feed,
+                                        R.string.podcasts_sync_with_feed_about,
+                                        show.syncWithFeed,
+                                    ) { onSetSyncWithFeed(show.feedUrl, it) }
+                                }
                             }
                             item(key = "hint:" + show.feedUrl) { Faint(stringResource(R.string.podcasts_mark_hint)) }
                             items(show.episodes, key = { "ep:" + it.id }) { episode ->
@@ -657,7 +669,12 @@ private fun ChannelChoices(channels: List<ChannelChoiceUi>, onSet: (id: String, 
 
 /** "Pause music": the music stops while this show plays, and picks up after (#2). */
 @Composable
-private fun PauseMusicRow(on: Boolean, onSet: (Boolean) -> Unit) {
+private fun PauseMusicRow(on: Boolean, onSet: (Boolean) -> Unit) =
+    ShowSwitchRow(R.string.podcasts_pause_music, R.string.podcasts_pause_music_about, on, onSet)
+
+/** A per-show switch: its name, a line on what it does, and the switch; the whole row toggles. */
+@Composable
+private fun ShowSwitchRow(@StringRes title: Int, @StringRes about: Int, on: Boolean, onSet: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -667,12 +684,12 @@ private fun PauseMusicRow(on: Boolean, onSet: (Boolean) -> Unit) {
     ) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
             Text(
-                stringResource(R.string.podcasts_pause_music),
+                stringResource(title),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-                stringResource(R.string.podcasts_pause_music_about),
+                stringResource(about),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.outline,
             )

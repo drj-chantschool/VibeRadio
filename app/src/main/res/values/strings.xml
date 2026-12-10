@@ -47,6 +47,8 @@
     <string name="podcasts_off_air">Not on any channel</string>
     <string name="podcasts_pause_music">Pause music</string>
     <string name="podcasts_pause_music_about">The music stops while this show plays and picks up again after. For shows that are music themselves.</string>
+    <string name="podcasts_sync_with_feed">Keep in sync with the feed</string>
+    <string name="podcasts_sync_with_feed_about">An episode the feed drops is removed here too, with its download, played or not. Off, unplayed ones stay in the queue.</string>
     <string name="podcasts_show_episodes">Show episodes</string>
     <string name="podcasts_hide_episodes">Hide episodes</string>
     <string name="podcasts_speed">Speed</string>

@@ -109,6 +109,7 @@ class JsonPodcastStore(catalogFile: File, stateFile: File) : PodcastStore {
             name("pauseMusic").value(p.pauseMusic)
             name("priority").value(p.priority.toLong())
             name("skipIntroSeconds").value(p.skipIntroSeconds.toLong())
+            name("syncWithFeed").value(p.syncWithFeed)
             endObject()
         }
         endArray()
@@ -152,6 +153,8 @@ class JsonPodcastStore(catalogFile: File, stateFile: File) : PodcastStore {
                 priority = PodcastPriority.clamp(p.optInt("priority", PodcastPriority.DEFAULT)),
                 // Absent in files written before "Skip intro".
                 skipIntroSeconds = PodcastSkipIntro.snap(p.optInt("skipIntroSeconds", PodcastSkipIntro.OFF)),
+                // Absent in files written before "Keep in sync with the feed".
+                syncWithFeed = p.optBoolean("syncWithFeed", false),
             )
         }
         val episodes = json.getJSONArray("episodes").objects().map { e ->

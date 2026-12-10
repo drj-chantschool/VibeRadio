@@ -188,6 +188,39 @@ class PodcastLibraryTest {
     }
 
     @Test
+    fun `kept in sync, a refresh removes every episode the feed dropped, played or not`() {
+        val before = library.withSyncWithFeed(showA, true, nowMs = 100)
+            .withHeard(id(showA, 1), nowMs = 150).withPlayed(id(showA, 1), true)
+            .withPosition(id(showA, 2), 5_000)
+        val after = before.withFeed(showA, feed("A", 4, 3), nowMs = 200)
+        assertTrue(after.podcast(showA)!!.syncWithFeed)
+        assertEquals(listOf("A 4", "A 3"), after.episodesOf(showA).map { it.title })
+        assertTrue(after.history(200).isEmpty())
+        assertFalse(id(showA, 2) in after.positions)
+        // The played mark stays, so it's still played if the feed lists it again.
+        assertTrue(after.isPlayed(id(showA, 1)))
+        // Other shows are untouched.
+        assertEquals(library.episodesOf(showB), after.episodesOf(showB))
+    }
+
+    @Test
+    fun `turning sync on removes the episodes already found gone, off keeps them`() {
+        val dropped = library.withFeed(showA, feed("A", 3, 2), nowMs = 200)
+        assertEquals(3, dropped.withSyncWithFeed(showA, false, nowMs = 300).episodesOf(showA).size)
+        val synced = dropped.withSyncWithFeed(showA, true, nowMs = 300)
+        assertEquals(listOf("A 3", "A 2"), synced.episodesOf(showA).map { it.title })
+        assertFalse(library.podcast(showA)!!.syncWithFeed)
+    }
+
+    @Test
+    fun `folder shows can't be set to sync`() {
+        val folder = LocalFeeds.url("Podcasts")
+        val lib = PodcastLibrary().withLocalFeeds(mapOf(folder to feed("Podcasts", 1)), nowMs = 100)
+        assertEquals(lib, lib.withSyncWithFeed(folder, true, nowMs = 200))
+        assertEquals(library, library.withSyncWithFeed("https://nope", true, nowMs = 200))
+    }
+
+    @Test
     fun `a played episode that dropped off the feed stays in the history until it ages out`() {
         val before = library.withHeard(id(showA, 1), nowMs = 100).withPlayed(id(showA, 1), true)
         val soon = before.withFeed(showA, feed("A", 3, 2), nowMs = 200)

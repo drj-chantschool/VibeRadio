@@ -110,10 +110,15 @@ data class PodcastLibrary(
             .distinctBy { it.id }
         val freshIds = fresh.mapTo(HashSet()) { it.id }
         // A played episode that dropped off the feed is only weight (its ID stays in `played`, so it
-        // stays played if it comes back), unless it's still in the history.
-        val kept = episodes
-            .filter { it.feedUrl == feedUrl && it.id !in freshIds && (it.id !in played || isRecent(it.id, nowMs)) }
-            .map { if (it.offFeed) it else it.copy(offFeed = true) }
+        // stays played if it comes back), unless it's still in the history. Kept in sync, nothing the feed
+        // dropped stays.
+        val kept = if (podcast.syncWithFeed) {
+            emptyList()
+        } else {
+            episodes
+                .filter { it.feedUrl == feedUrl && it.id !in freshIds && (it.id !in played || isRecent(it.id, nowMs)) }
+                .map { if (it.offFeed) it else it.copy(offFeed = true) }
+        }
         val others = episodes.filter { it.feedUrl != feedUrl }
 
         return copy(
@@ -242,6 +247,18 @@ data class PodcastLibrary(
     fun withSkipIntro(feedUrl: String, seconds: Int): PodcastLibrary = copy(
         podcasts = podcasts.map { if (it.feedUrl != feedUrl) it else it.copy(skipIntroSeconds = PodcastSkipIntro.snap(seconds)) },
     )
+
+    /**
+     * "Keep in sync with the feed". Turning it on removes at once the show's episodes the last
+     * refresh found gone from the feed ([Episode.offFeed]); the next refresh does the rest. Played
+     * marks stay, so an episode the feed lists again is still played. Folder shows are left alone.
+     */
+    fun withSyncWithFeed(feedUrl: String, on: Boolean, nowMs: Long): PodcastLibrary {
+        if (podcast(feedUrl) == null || LocalFeeds.isLocal(feedUrl)) return this
+        val set = copy(podcasts = podcasts.map { if (it.feedUrl != feedUrl) it else it.copy(syncWithFeed = on) })
+        if (!on) return set
+        return set.copy(episodes = episodes.filter { it.feedUrl != feedUrl || !it.offFeed }).slimmed(nowMs)
+    }
 
     fun withPauseMusic(feedUrl: String, pause: Boolean): PodcastLibrary = copy(
         podcasts = podcasts.map { if (it.feedUrl != feedUrl) it else it.copy(pauseMusic = pause) },

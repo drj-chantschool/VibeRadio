@@ -187,7 +187,7 @@ class PodcastRepository(
             val due = _library.value.podcasts.filter { !LocalFeeds.isLocal(it.feedUrl) && clock() - it.lastRefreshedMs >= maxAgeMs }
             for (podcast in due) {
                 val feed = runCatching { withContext(ioDispatcher) { fetcher.fetch(podcast.feedUrl) } }.getOrNull() ?: continue
-                mutate { if (it.podcast(podcast.feedUrl) == null) it else it.withFeed(podcast.feedUrl, feed, clock()) }
+                mutateRemoving { if (it.podcast(podcast.feedUrl) == null) it else it.withFeed(podcast.feedUrl, feed, clock()) }
             }
         } finally {
             _refreshing.value = false
@@ -222,6 +222,10 @@ class PodcastRepository(
     /** Only where episodes start, so downloads are left alone. */
     fun setSkipIntro(feedUrl: String, seconds: Int) =
         mutate(syncDownloads = false) { it.withSkipIntro(feedUrl, seconds) }
+
+    /** On, it may remove episodes (see [PodcastLibrary.withSyncWithFeed]), so downloads follow. */
+    fun setSyncWithFeed(feedUrl: String, on: Boolean) =
+        mutateRemoving { it.withSyncWithFeed(feedUrl, on, clock()) }
 
     /** Doesn't change what's queued, so downloads are left alone. */
     fun setPauseMusic(feedUrl: String, pause: Boolean) =
@@ -268,6 +272,19 @@ class PodcastRepository(
     fun playableUri(episode: Episode): String {
         val file = downloader.file(episode.id)
         return if (episode.id in downloader.downloaded.value && file.exists()) "file://${file.absolutePath}" else episode.audioUrl
+    }
+
+    /**
+     * [mutate] for a change that can remove episodes ("Keep in sync with the feed"): one removed
+     * while on air goes off, as if discarded. Only episodes heard in the last 24 hours can be on
+     * air (playback marks them every 15 s), so only those are announced.
+     */
+    private fun mutateRemoving(change: (PodcastLibrary) -> PodcastLibrary) {
+        val before = _library.value
+        mutate(change = change)
+        val after = _library.value
+        if (after === before) return
+        before.history(clock()).filter { after.episode(it.id) == null }.forEach { _discarded.tryEmit(it.id) }
     }
 
     private fun mutate(syncDownloads: Boolean = true, change: (PodcastLibrary) -> PodcastLibrary) {
