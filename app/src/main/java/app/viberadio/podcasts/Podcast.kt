@@ -39,6 +39,13 @@ data class Podcast(
      * channel. A resume point wins over it. Always one of [PodcastSkipIntro.STEPS]; 0 is off.
      */
     val skipIntroSeconds: Int = PodcastSkipIntro.OFF,
+    /**
+     * "Keep in sync with the feed": an episode the feed no longer lists is removed at the next
+     * refresh, with its download, played or not, in the history or not. Off (default): unplayed
+     * ones stay queued and played ones stay through the history. Web feeds only; a folder show
+     * always follows its folder.
+     */
+    val syncWithFeed: Boolean = false,
 )
 
 /** One episode from a feed. Played state and resume position live on [PodcastLibrary], not here. */
@@ -54,6 +61,11 @@ data class Episode(
     val durationMs: Long?,
     /** The feed's show notes as plain text ([RssParser.plainText]), null when it gives none. */
     val description: String? = null,
+    /**
+     * No longer in its feed at the last refresh: kept because it's unplayed or in the history.
+     * Such an episode whose audio URL turns out to be gone is dropped ([PodcastLibrary.withAudioGone]).
+     */
+    val offFeed: Boolean = false,
 )
 
 /**

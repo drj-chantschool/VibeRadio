@@ -95,10 +95,12 @@ class PodcastRepository(
                     val keepPinned = if (preload) nextIds else pinned().filterTo(HashSet()) { it in nextIds }
                     if (keepPinned != pinned()) setPinned(keepPinned)
                     val targets = if (preload) next else next.take(keepDownloaded())
-                    runCatching {
+                    val gone = runCatching {
                         downloader.sync(targets, alsoKeep = keepPinned, maxBytes = if (preload) null else storageLimitBytes())
-                    }
+                    }.getOrDefault(emptySet())
                     learnDownloadedDurations(targets)
+                    // A dropped episode frees its slot: the change asks for another sync, which fills it.
+                    if (gone.isNotEmpty()) mutate { lib -> gone.fold(lib) { acc, id -> acc.withAudioGone(id, clock()) } }
                 } finally {
                     if (preload) _preloading.value = false
                 }
@@ -185,7 +187,7 @@ class PodcastRepository(
             val due = _library.value.podcasts.filter { !LocalFeeds.isLocal(it.feedUrl) && clock() - it.lastRefreshedMs >= maxAgeMs }
             for (podcast in due) {
                 val feed = runCatching { withContext(ioDispatcher) { fetcher.fetch(podcast.feedUrl) } }.getOrNull() ?: continue
-                mutate { if (it.podcast(podcast.feedUrl) == null) it else it.withFeed(podcast.feedUrl, feed, clock()) }
+                mutateRemoving { if (it.podcast(podcast.feedUrl) == null) it else it.withFeed(podcast.feedUrl, feed, clock()) }
             }
         } finally {
             _refreshing.value = false
@@ -221,6 +223,10 @@ class PodcastRepository(
     fun setSkipIntro(feedUrl: String, seconds: Int) =
         mutate(syncDownloads = false) { it.withSkipIntro(feedUrl, seconds) }
 
+    /** On, it may remove episodes (see [PodcastLibrary.withSyncWithFeed]), so downloads follow. */
+    fun setSyncWithFeed(feedUrl: String, on: Boolean) =
+        mutateRemoving { it.withSyncWithFeed(feedUrl, on, clock()) }
+
     /** Doesn't change what's queued, so downloads are left alone. */
     fun setPauseMusic(feedUrl: String, pause: Boolean) =
         mutate(syncDownloads = false) { it.withPauseMusic(feedUrl, pause) }
@@ -254,10 +260,31 @@ class PodcastRepository(
     /** Played to the end: played, and in the history. */
     fun finished(episodeId: String) = mutate { it.withPlayed(episodeId, true).withHeard(episodeId, clock()) }
 
+    /**
+     * Streaming [episodeId] failed with HTTP [status]. If that means the file is gone and the
+     * episode has dropped off its feed, it's dropped ([PodcastLibrary.withAudioGone]).
+     */
+    fun audioFailed(episodeId: String, status: Int) {
+        if (HttpStatus.meansGone(status)) mutate { it.withAudioGone(episodeId, clock()) }
+    }
+
     /** The local copy if it's on the device, otherwise the feed's URL (streamed; for a folder show, the file itself). */
     fun playableUri(episode: Episode): String {
         val file = downloader.file(episode.id)
         return if (episode.id in downloader.downloaded.value && file.exists()) "file://${file.absolutePath}" else episode.audioUrl
+    }
+
+    /**
+     * [mutate] for a change that can remove episodes ("Keep in sync with the feed"): one removed
+     * while on air goes off, as if discarded. Only episodes heard in the last 24 hours can be on
+     * air (playback marks them every 15 s), so only those are announced.
+     */
+    private fun mutateRemoving(change: (PodcastLibrary) -> PodcastLibrary) {
+        val before = _library.value
+        mutate(change = change)
+        val after = _library.value
+        if (after === before) return
+        before.history(clock()).filter { after.episode(it.id) == null }.forEach { _discarded.tryEmit(it.id) }
     }
 
     private fun mutate(syncDownloads: Boolean = true, change: (PodcastLibrary) -> PodcastLibrary) {

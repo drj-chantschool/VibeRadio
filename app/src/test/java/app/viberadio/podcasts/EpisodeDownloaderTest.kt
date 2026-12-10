@@ -16,6 +16,8 @@ class EpisodeDownloaderTest {
     private val downloader = EpisodeDownloader(dir) { url ->
         fetched += url
         if (url.contains("broken")) throw IOException("nope")
+        if (url.contains("gone")) throw HttpStatusException(404)
+        if (url.contains("busy")) throw HttpStatusException(503)
         "audio for $url".byteInputStream()
     }
 
@@ -44,6 +46,26 @@ class EpisodeDownloaderTest {
         downloader.sync(listOf(episode(1, "https://broken/1.mp3"), episode(2)))
         assertEquals(setOf("e2"), downloader.downloaded.value)
         assertTrue(dir.listFiles()!!.none { it.name.endsWith(".part") })
+    }
+
+    @Test
+    fun `reports targets whose server says the file is gone, not other failures`() {
+        val gone = downloader.sync(
+            listOf(episode(1, "https://gone/1.mp3"), episode(2, "https://broken/2.mp3"), episode(3, "https://busy/3.mp3"), episode(4)),
+        )
+        assertEquals(setOf("e1"), gone)
+        assertEquals(setOf("e4"), downloader.downloaded.value)
+    }
+
+    @Test
+    fun `only client errors other than timeouts and rate limits mean gone`() {
+        assertTrue(HttpStatus.meansGone(404))
+        assertTrue(HttpStatus.meansGone(410))
+        assertTrue(HttpStatus.meansGone(403))
+        assertFalse(HttpStatus.meansGone(408))
+        assertFalse(HttpStatus.meansGone(429))
+        assertFalse(HttpStatus.meansGone(500))
+        assertFalse(HttpStatus.meansGone(200))
     }
 
     @Test

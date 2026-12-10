@@ -267,7 +267,7 @@ object DiagnosticsBundle {
     )
 
     private fun podcastShows(library: PodcastLibrary, downloaded: Set<String>) = Csv.table(
-        listOf("feed_url", "title", "channels", "pause_music", "speed", "priority", "skip_intro_s", "episodes", "unplayed", "downloaded", "last_refreshed_utc"),
+        listOf("feed_url", "title", "channels", "pause_music", "speed", "priority", "skip_intro_s", "sync_with_feed", "episodes", "unplayed", "off_feed", "downloaded", "last_refreshed_utc"),
         library.podcasts.map { show ->
             val episodes = library.episodes.filter { it.feedUrl == show.feedUrl }
             listOf(
@@ -278,8 +278,10 @@ object DiagnosticsBundle {
                 show.speed,
                 show.priority,
                 show.skipIntroSeconds,
+                show.syncWithFeed,
                 episodes.size,
                 episodes.count { !library.isPlayed(it.id) },
+                episodes.count { it.offFeed },
                 episodes.count { it.id in downloaded },
                 if (show.lastRefreshedMs > 0) iso(show.lastRefreshedMs) else null,
             )
@@ -391,7 +393,7 @@ object DiagnosticsBundle {
         - levels.csv: measured loudness per song (`song:<hash>`) and downloaded episode, with the gain at the current target
         - audio_features_<id>.csv: per song, one audio feature block (`dsp`: built-in signal features; others: installed models, e.g. mood or genre probabilities). Blocks over 256 dimensions (embeddings) aren't exported; summary.json lists every block in use and how many songs have it
         - podcast_state.json: the podcast playback state as the app stores it (played, resume positions, when each episode was last on air in the last 24 hours)
-        - podcast_shows.csv: per show, its channels, Pause music, speed, priority, skip intro (seconds), and episode counts (all, unplayed, on the device)
+        - podcast_shows.csv: per show, its channels, Pause music, speed, priority, skip intro (seconds), Keep in sync with the feed, and episode counts (all, unplayed, kept though gone from the feed, on the device)
         - podcast_queues.csv: per channel with a show on it, the next 10 episodes as the app would queue them now
         - crashes.txt: the app's own crash log, newest 10 kept: per uncaught exception, its local time, app version, thread and full stack trace. Absent if the app hasn't crashed since it started keeping one
         - exit_reasons.csv: why the app's processes ended, newest first, as Android keeps it (Android 11 and later; empty before): reason (`CRASH`, `CRASH_NATIVE`, `ANR`, `LOW_MEMORY`, `SIGNALED`, `USER_REQUESTED`, ...), exit status or signal, importance when it ended (100 foreground, 125 foreground service, 400 cached), memory (kB) and the platform's description. It also shows what crashes.txt can't: low-memory kills and native crashes

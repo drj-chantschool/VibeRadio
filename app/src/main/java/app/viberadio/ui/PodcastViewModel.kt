@@ -55,6 +55,8 @@ data class ShowUi(
     val priority: Int,
     /** "Skip intro": where a fresh episode starts, one of [PodcastSkipIntro.STEPS]; 0 is off. */
     val skipIntroSeconds: Int,
+    /** "Keep in sync with the feed": episodes the feed drops are removed, played or not. Web feeds only. */
+    val syncWithFeed: Boolean = false,
     /** Newest first. */
     val episodes: List<EpisodeUi>,
     /** When the feed was last fetched (wall clock), 0 if never. */
@@ -148,6 +150,7 @@ class PodcastViewModel(application: Application) : AndroidViewModel(application)
                         speed = show.speed,
                         priority = show.priority,
                         skipIntroSeconds = show.skipIntroSeconds,
+                        syncWithFeed = show.syncWithFeed,
                         episodes = episodes,
                         lastRefreshedMs = show.lastRefreshedMs,
                     )
@@ -181,6 +184,8 @@ class PodcastViewModel(application: Application) : AndroidViewModel(application)
     fun setChannel(feedUrl: String, channelId: String, on: Boolean) = podcasts.setChannel(feedUrl, channelId, on)
 
     fun setPauseMusic(feedUrl: String, on: Boolean) = podcasts.setPauseMusic(feedUrl, on)
+
+    fun setSyncWithFeed(feedUrl: String, on: Boolean) = podcasts.setSyncWithFeed(feedUrl, on)
 
     fun setSpeed(feedUrl: String, speed: Float) = podcasts.setSpeed(feedUrl, speed)
 

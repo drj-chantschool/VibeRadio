@@ -156,6 +156,71 @@ class PodcastLibraryTest {
     }
 
     @Test
+    fun `episodes that dropped off the feed are marked, and lose the mark if they come back`() {
+        val dropped = library.withFeed(showA, feed("A", 3, 2), nowMs = 200)
+        assertTrue(dropped.episode(id(showA, 1))!!.offFeed)
+        assertFalse(dropped.episode(id(showA, 2))!!.offFeed)
+        val back = dropped.withFeed(showA, feed("A", 3, 2, 1), nowMs = 300)
+        assertFalse(back.episode(id(showA, 1))!!.offFeed)
+    }
+
+    @Test
+    fun `an unplayed episode off the feed whose audio is gone is dropped, with its state`() {
+        val dropped = library.withPosition(id(showA, 1), 5_000).withHeard(id(showA, 1), nowMs = 150)
+            .withFeed(showA, feed("A", 3, 2), nowMs = 200)
+        val gone = dropped.withAudioGone(id(showA, 1), nowMs = 300)
+        assertEquals(listOf("A 3", "A 2"), gone.episodesOf(showA).map { it.title })
+        assertFalse(id(showA, 1) in gone.positions)
+        assertFalse(id(showA, 1) in gone.heard)
+        assertFalse(gone.isPlayed(id(showA, 1)))
+        // It comes back as new if the feed lists it again.
+        val back = gone.withFeed(showA, feed("A", 3, 2, 1), nowMs = 400)
+        assertEquals(listOf("A 1", "A 2", "A 3"), back.queue(PodcastChannels.PODCASTS_ID).filter { it.feedUrl == showA }.map { it.title })
+    }
+
+    @Test
+    fun `gone audio leaves episodes still in the feed and played ones alone`() {
+        assertEquals(library, library.withAudioGone(id(showA, 1), nowMs = 300))
+        val played = library.withHeard(id(showA, 1), nowMs = 150).withPlayed(id(showA, 1), true)
+            .withFeed(showA, feed("A", 3, 2), nowMs = 200)
+        assertEquals(played, played.withAudioGone(id(showA, 1), nowMs = 300))
+        assertEquals(library, library.withAudioGone("nope", nowMs = 300))
+    }
+
+    @Test
+    fun `kept in sync, a refresh removes every episode the feed dropped, played or not`() {
+        val before = library.withSyncWithFeed(showA, true, nowMs = 100)
+            .withHeard(id(showA, 1), nowMs = 150).withPlayed(id(showA, 1), true)
+            .withPosition(id(showA, 2), 5_000)
+        val after = before.withFeed(showA, feed("A", 4, 3), nowMs = 200)
+        assertTrue(after.podcast(showA)!!.syncWithFeed)
+        assertEquals(listOf("A 4", "A 3"), after.episodesOf(showA).map { it.title })
+        assertTrue(after.history(200).isEmpty())
+        assertFalse(id(showA, 2) in after.positions)
+        // The played mark stays, so it's still played if the feed lists it again.
+        assertTrue(after.isPlayed(id(showA, 1)))
+        // Other shows are untouched.
+        assertEquals(library.episodesOf(showB), after.episodesOf(showB))
+    }
+
+    @Test
+    fun `turning sync on removes the episodes already found gone, off keeps them`() {
+        val dropped = library.withFeed(showA, feed("A", 3, 2), nowMs = 200)
+        assertEquals(3, dropped.withSyncWithFeed(showA, false, nowMs = 300).episodesOf(showA).size)
+        val synced = dropped.withSyncWithFeed(showA, true, nowMs = 300)
+        assertEquals(listOf("A 3", "A 2"), synced.episodesOf(showA).map { it.title })
+        assertFalse(library.podcast(showA)!!.syncWithFeed)
+    }
+
+    @Test
+    fun `folder shows can't be set to sync`() {
+        val folder = LocalFeeds.url("Podcasts")
+        val lib = PodcastLibrary().withLocalFeeds(mapOf(folder to feed("Podcasts", 1)), nowMs = 100)
+        assertEquals(lib, lib.withSyncWithFeed(folder, true, nowMs = 200))
+        assertEquals(library, library.withSyncWithFeed("https://nope", true, nowMs = 200))
+    }
+
+    @Test
     fun `a played episode that dropped off the feed stays in the history until it ages out`() {
         val before = library.withHeard(id(showA, 1), nowMs = 100).withPlayed(id(showA, 1), true)
         val soon = before.withFeed(showA, feed("A", 3, 2), nowMs = 200)

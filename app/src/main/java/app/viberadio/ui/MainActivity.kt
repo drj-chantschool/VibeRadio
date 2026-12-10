@@ -307,6 +307,7 @@ class MainActivity : ComponentActivity() {
             onSetSkipIntro = viewModel::setSkipIntro,
             onRemove = viewModel::remove,
             onChangeUrl = viewModel::changeFeedUrl,
+            onSetSyncWithFeed = viewModel::setSyncWithFeed,
         )
     }
 
