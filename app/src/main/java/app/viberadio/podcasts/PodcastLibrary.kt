@@ -111,13 +111,29 @@ data class PodcastLibrary(
         val freshIds = fresh.mapTo(HashSet()) { it.id }
         // A played episode that dropped off the feed is only weight (its ID stays in `played`, so it
         // stays played if it comes back), unless it's still in the history.
-        val kept = episodes.filter { it.feedUrl == feedUrl && it.id !in freshIds && (it.id !in played || isRecent(it.id, nowMs)) }
+        val kept = episodes
+            .filter { it.feedUrl == feedUrl && it.id !in freshIds && (it.id !in played || isRecent(it.id, nowMs)) }
+            .map { if (it.offFeed) it else it.copy(offFeed = true) }
         val others = episodes.filter { it.feedUrl != feedUrl }
 
         return copy(
             podcasts = if (existing == null) podcasts + podcast else podcasts.map { if (it.feedUrl == feedUrl) podcast else it },
             episodes = others + fresh + kept,
         ).slimmed(nowMs)
+    }
+
+    /**
+     * The server said [id]'s audio isn't there ([HttpStatus.meansGone]), on a download or while
+     * streaming. An unplayed web episode that has dropped off its feed is dropped: nothing will
+     * bring the file back, and it would hold a download slot and come up again on every tune.
+     * Its resume point and history entry go with it; it isn't marked played, so if the feed
+     * lists it again it comes back as new. An episode still in its feed stays (the host may be
+     * having a bad day), and so does a played one (it isn't queued or downloaded anyway).
+     */
+    fun withAudioGone(id: String, nowMs: Long): PodcastLibrary {
+        val episode = episode(id) ?: return this
+        if (!episode.offFeed || id in played || LocalFeeds.isLocal(episode.feedUrl)) return this
+        return copy(episodes = episodes.filter { it.id != id }).slimmed(nowMs)
     }
 
     private fun isRecent(id: String, nowMs: Long): Boolean = (heard[id] ?: Long.MIN_VALUE) > nowMs - HISTORY_MS

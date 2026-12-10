@@ -95,10 +95,12 @@ class PodcastRepository(
                     val keepPinned = if (preload) nextIds else pinned().filterTo(HashSet()) { it in nextIds }
                     if (keepPinned != pinned()) setPinned(keepPinned)
                     val targets = if (preload) next else next.take(keepDownloaded())
-                    runCatching {
+                    val gone = runCatching {
                         downloader.sync(targets, alsoKeep = keepPinned, maxBytes = if (preload) null else storageLimitBytes())
-                    }
+                    }.getOrDefault(emptySet())
                     learnDownloadedDurations(targets)
+                    // A dropped episode frees its slot: the change asks for another sync, which fills it.
+                    if (gone.isNotEmpty()) mutate { lib -> gone.fold(lib) { acc, id -> acc.withAudioGone(id, clock()) } }
                 } finally {
                     if (preload) _preloading.value = false
                 }
@@ -253,6 +255,14 @@ class PodcastRepository(
 
     /** Played to the end: played, and in the history. */
     fun finished(episodeId: String) = mutate { it.withPlayed(episodeId, true).withHeard(episodeId, clock()) }
+
+    /**
+     * Streaming [episodeId] failed with HTTP [status]. If that means the file is gone and the
+     * episode has dropped off its feed, it's dropped ([PodcastLibrary.withAudioGone]).
+     */
+    fun audioFailed(episodeId: String, status: Int) {
+        if (HttpStatus.meansGone(status)) mutate { it.withAudioGone(episodeId, clock()) }
+    }
 
     /** The local copy if it's on the device, otherwise the feed's URL (streamed; for a folder show, the file itself). */
     fun playableUri(episode: Episode): String {

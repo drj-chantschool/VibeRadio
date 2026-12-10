@@ -62,10 +62,23 @@ internal object Http {
                 }
                 else -> {
                     connection.disconnect()
-                    throw IOException("HTTP $code")
+                    throw HttpStatusException(code)
                 }
             }
         }
         throw IOException("Too many redirects")
     }
+}
+
+/** The server answered, but not with the content: [status] is the final HTTP status. */
+class HttpStatusException(val status: Int) : IOException("HTTP $status")
+
+object HttpStatus {
+    /**
+     * Whether [status] says the file isn't there to be had: a client error, but not a timeout
+     * (408) or rate limit (429), which pass. Server errors (5xx) and no connection at all are
+     * also taken as passing, so a flaky host or a phone offline never costs an episode. Pulled
+     * episodes usually answer 404 or 410; deleted cloud-storage objects often 403.
+     */
+    fun meansGone(status: Int): Boolean = status in 400..499 && status != 408 && status != 429
 }

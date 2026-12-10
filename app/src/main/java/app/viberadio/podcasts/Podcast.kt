@@ -54,6 +54,11 @@ data class Episode(
     val durationMs: Long?,
     /** The feed's show notes as plain text ([RssParser.plainText]), null when it gives none. */
     val description: String? = null,
+    /**
+     * No longer in its feed at the last refresh: kept because it's unplayed or in the history.
+     * Such an episode whose audio URL turns out to be gone is dropped ([PodcastLibrary.withAudioGone]).
+     */
+    val offFeed: Boolean = false,
 )
 
 /**

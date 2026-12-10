@@ -122,6 +122,7 @@ class JsonPodcastStore(catalogFile: File, stateFile: File) : PodcastStore {
             name("audioUrl").value(e.audioUrl)
             e.durationMs?.let { name("durationMs").value(it) }
             e.description?.let { name("description").value(it) }
+            if (e.offFeed) name("offFeed").value(true)
             endObject()
         }
         endArray()
@@ -163,6 +164,8 @@ class JsonPodcastStore(catalogFile: File, stateFile: File) : PodcastStore {
                 durationMs = if (e.has("durationMs")) e.getLong("durationMs") else null,
                 // Absent in files written before episode descriptions.
                 description = if (e.has("description")) e.getString("description") else null,
+                // Absent while in the feed, and in files written before it was tracked.
+                offFeed = e.optBoolean("offFeed", false),
             )
         }
         return PodcastLibrary(podcasts = podcasts, episodes = episodes)

@@ -557,6 +557,8 @@ class RadioSessionCallback(
         schedule.episodeFailed(clock())
         log(PodcastEvent.Kind.FAIL, episodeId, "mode=overlay ${errorDetail(error)}")
         logWait("failed")
+        // Before the top-up, so an episode whose file is gone isn't picked again.
+        error.httpStatus()?.let { podcasts.audioFailed(episodeId, it) }
         handler.post(::topUpSongQueue)
     }
 
@@ -564,8 +566,14 @@ class RadioSessionCallback(
         log(PodcastEvent.Kind.PLAYER_ERROR, currentEpisodeId, errorDetail(error))
         val failed = player?.currentMediaItem
         if (failed != null && currentEpisodeId == null) unplayable += failed.mediaId
-        // Posted: the player is still inside this callback.
-        handler.post { recoverFromError(failed) }
+        val failedEpisode = currentEpisodeId
+        val status = error.httpStatus()
+        // Posted: the player is still inside this callback. The episode is moved off first, then
+        // dropped if its file is gone, so the queue sync never sees it as current.
+        handler.post {
+            recoverFromError(failed)
+            if (failedEpisode != null && status != null) podcasts.audioFailed(failedEpisode, status)
+        }
     }
 
     /**

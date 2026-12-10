@@ -29,9 +29,10 @@ class EpisodeDownloader(
      * Blocking. Deletes everything outside [targets] and [alsoKeep] (files kept but never fetched),
      * then fetches missing targets in order, stopping at the first one that would start with the
      * targets' files already at [maxBytes] or more (one episode can run past it), or with less than
-     * [minFreeBytes] left on the device.
+     * [minFreeBytes] left on the device. Returns the IDs of targets whose server said the file isn't
+     * there ([HttpStatus.meansGone]); other failures are left for the next sync.
      */
-    fun sync(targets: List<Episode>, alsoKeep: Set<String> = emptySet(), maxBytes: Long? = null, minFreeBytes: Long = MIN_FREE_BYTES) {
+    fun sync(targets: List<Episode>, alsoKeep: Set<String> = emptySet(), maxBytes: Long? = null, minFreeBytes: Long = MIN_FREE_BYTES): Set<String> {
         dir.mkdirs()
         val keep = targets.mapTo(HashSet(alsoKeep)) { it.id }
         dir.listFiles()?.forEach { f ->
@@ -40,6 +41,7 @@ class EpisodeDownloader(
         }
         _downloaded.value = scan()
 
+        val gone = HashSet<String>()
         var used = 0L
         for (episode in targets) {
             val target = file(episode.id)
@@ -56,11 +58,13 @@ class EpisodeDownloader(
             } catch (e: IOException) {
                 // Leave it for the next sync; playback streams it meanwhile.
                 part.delete()
+                if (e is HttpStatusException && HttpStatus.meansGone(e.status)) gone += episode.id
                 continue
             }
             used += target.length()
             _downloaded.value = scan()
         }
+        return gone
     }
 
     private fun scan(): Set<String> =

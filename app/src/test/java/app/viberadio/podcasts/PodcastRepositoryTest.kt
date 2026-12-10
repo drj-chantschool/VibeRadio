@@ -79,6 +79,47 @@ class PodcastRepositoryTest {
     }
 
     @Test
+    fun `an episode off the feed whose download is gone is dropped and its slot refilled`() = runBlocking {
+        val goneDownloader = EpisodeDownloader(Files.createTempDirectory("eps").toFile()) {
+            downloadedUrls += it
+            if (it.endsWith("/1.mp3")) throw HttpStatusException(404)
+            "x".byteInputStream()
+        }
+        var current = feed
+        val repo = PodcastRepository(
+            store = store,
+            fetcher = { current },
+            downloader = goneDownloader,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            ioDispatcher = Dispatchers.Unconfined,
+            clock = { 42L },
+            keepDownloaded = { 2 },
+        )
+        repo.subscribe(feedUrl)
+        val ep1 = EpisodeIds.of(feedUrl, "g1")
+        // Still in the feed: a 404 there is left alone.
+        assertTrue(repo.library.value.episode(ep1) != null)
+        current = Feed("Show", feed.items.filter { it.guid != "g1" })
+        repo.refresh()
+        assertEquals(null, repo.library.value.episode(ep1))
+        assertEquals(setOf(EpisodeIds.of(feedUrl, "g2"), EpisodeIds.of(feedUrl, "g3")), goneDownloader.downloaded.value)
+    }
+
+    @Test
+    fun `an episode off the feed that fails to stream with a gone status is dropped`() = runBlocking {
+        var current = feed
+        val repo = repository(FeedFetcher { current })
+        repo.subscribe(feedUrl)
+        current = Feed("Show", feed.items.filter { it.guid != "g5" })
+        repo.refresh()
+        val ep5 = EpisodeIds.of(feedUrl, "g5")
+        repo.audioFailed(ep5, 503)
+        assertTrue(repo.library.value.episode(ep5) != null)
+        repo.audioFailed(ep5, 410)
+        assertEquals(null, repo.library.value.episode(ep5))
+    }
+
+    @Test
     fun `playable uri prefers the local copy`() = runBlocking {
         val repo = repository()
         repo.subscribe(feedUrl)
