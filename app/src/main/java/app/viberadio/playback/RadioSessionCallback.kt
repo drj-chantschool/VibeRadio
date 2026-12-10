@@ -12,6 +12,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
@@ -85,6 +86,8 @@ class RadioSessionCallback(
     /** The user's name for a named channel, or null for a generated one. */
     private val stationName: (channelId: String) -> String? = { null },
     private val onSongStarted: (channelId: String, track: Track, startedAtMs: Long) -> Unit = { _, _, _ -> },
+    /** The player's length for a song started (as reported to [onSongStarted]) with no MediaStore length. */
+    private val onSongDurationLearned: (channelId: String, startedAtMs: Long, durationMs: Long) -> Unit = { _, _, _ -> },
     /** Each channel the player switches to, by tuning or by fallback (#4); remembered for Bluetooth resume. */
     private val onChannelTuned: (channelId: String) -> Unit = {},
     /** How long the music runs between episodes on a song channel; read as each episode ends. */
@@ -99,6 +102,10 @@ class RadioSessionCallback(
     private var player: Player? = null
     private var overlay: PodcastOverlay? = null
     private var currentChannelId: String? = null
+
+    /** A song just started whose MediaStore length is 0, waiting for the player to know its length. */
+    private data class LengthWanted(val channelId: String, val mediaId: String, val startedAtMs: Long)
+    private var lengthWanted: LengthWanted? = null
 
     /** When episodes may start on the current song channel. */
     private val schedule = PodcastSchedule(gapRule)
@@ -490,9 +497,29 @@ class RadioSessionCallback(
         syncListening()
         val joined = mediaItem != null && mediaItem.mediaId == joiningMediaId
         joiningMediaId = null
+        lengthWanted = null
         if (joined) return
         val channelId = mediaItem?.mediaMetadata?.extras?.getString(ChannelRequest.EXTRA_CHANNEL_ID) ?: return
-        songTrack(channelId, mediaItem)?.let { onSongStarted(channelId, it, clock()) }
+        val track = songTrack(channelId, mediaItem) ?: return
+        val startedAtMs = clock()
+        onSongStarted(channelId, track, startedAtMs)
+        if (track.durationMs <= 0) {
+            lengthWanted = LengthWanted(channelId, mediaItem.mediaId, startedAtMs)
+            handler.post(::reportSongLength)
+        }
+    }
+
+    override fun onTimelineChanged(timeline: Timeline, reason: Int) = reportSongLength()
+
+    /** Hands the player's length of a song MediaStore gave none for to live-radio resume, once known. */
+    private fun reportSongLength() {
+        val wanted = lengthWanted ?: return
+        val player = player ?: return
+        if (player.currentMediaItem?.mediaId != wanted.mediaId) return
+        val durationMs = player.duration
+        if (durationMs == C.TIME_UNSET || durationMs <= 0) return
+        lengthWanted = null
+        onSongDurationLearned(wanted.channelId, wanted.startedAtMs, durationMs)
     }
 
     /** The library track behind a queued song item, or null for episodes and stale items. */
@@ -769,6 +796,7 @@ class RadioSessionCallback(
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         val player = player ?: return
+        reportSongLength()
         if (currentEpisodeId != null && player.duration != C.TIME_UNSET) {
             currentEpisodeDurationMs = player.duration
             currentEpisodeId?.let { podcasts.learnDuration(it, player.duration) }
