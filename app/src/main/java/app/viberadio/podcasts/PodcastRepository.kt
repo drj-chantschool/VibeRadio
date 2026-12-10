@@ -3,6 +3,7 @@ package app.viberadio.podcasts
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -195,6 +196,39 @@ class PodcastRepository(
         }
     }
 
+    /** Feed URL → the check of that feed running for [checkFeedBeforePlaying]; guarded by itself. */
+    private val feedChecks = HashMap<String, Job>()
+
+    /** Feed URL → when [checkFeedBeforePlaying] last fetched it, success or not, so a failing feed isn't hammered. */
+    private val feedCheckedAt = HashMap<String, Long>()
+
+    /**
+     * Before [episodeId] plays: if its show is kept in sync with its feed ([Podcast.syncWithFeed])
+     * and the feed wasn't fetched in the last [FEED_CHECK_FRESH_MS], fetches just that feed, so an
+     * episode the feed has dropped is removed before it goes on air. Returns the check (the one
+     * already running for that show, if any) for the caller to wait on as long as it likes; the
+     * check finishes and applies either way. Null when no check is needed. A failed fetch changes
+     * nothing: the episode plays.
+     */
+    fun checkFeedBeforePlaying(episodeId: String): Job? {
+        val library = _library.value
+        val feedUrl = library.episode(episodeId)?.feedUrl ?: return null
+        val show = library.podcast(feedUrl) ?: return null
+        if (!show.syncWithFeed || LocalFeeds.isLocal(feedUrl)) return null
+        synchronized(feedChecks) {
+            feedChecks[feedUrl]?.takeIf { it.isActive }?.let { return it }
+            val now = clock()
+            if (now - maxOf(show.lastRefreshedMs, feedCheckedAt[feedUrl] ?: 0L) < FEED_CHECK_FRESH_MS) return null
+            feedCheckedAt[feedUrl] = now
+            val job = scope.launch(ioDispatcher) {
+                val feed = runCatching { fetcher.fetch(feedUrl) }.getOrNull() ?: return@launch
+                mutateRemoving { if (it.podcast(feedUrl) == null) it else it.withFeed(feedUrl, feed, clock()) }
+            }
+            feedChecks[feedUrl] = job
+            return job
+        }
+    }
+
     /**
      * Brings the folder shows in line with the latest library scan ([PodcastLibrary.withLocalFeeds]).
      * Waits for the saved library first, so a scan finishing early can't replace it.
@@ -295,5 +329,10 @@ class PodcastRepository(
             writeLock.withLock { runCatching { store.write(_library.value) } }
         }
         if (syncDownloads) downloadRequests.trySend(Unit)
+    }
+
+    companion object {
+        /** A feed fetched this recently isn't fetched again before an episode plays. */
+        const val FEED_CHECK_FRESH_MS = 5 * 60 * 1000L
     }
 }

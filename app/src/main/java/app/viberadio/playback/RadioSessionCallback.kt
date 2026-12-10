@@ -30,9 +30,12 @@ import app.viberadio.podcasts.PodcastRepository
 import app.viberadio.podcasts.PodcastSpeeds
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Turns channel requests into queues and enforces the radio rules on every controller,
@@ -124,6 +127,9 @@ class RadioSessionCallback(
     /** Player errors since something last played, to stop recovery looping on a channel that can't play. */
     private var consecutiveFailures = 0
 
+    /** An overlay episode is waiting for its feed to be checked ([startOverlay]). */
+    private var overlayFeedCheck = false
+
     /** Why the last due episode didn't start, so it's logged once per wait, not every check. */
     private var nothingStartedReason: String? = null
 
@@ -140,6 +146,7 @@ class RadioSessionCallback(
         override fun run() {
             savePosition(onAir = true)
             overlay?.savePosition(onAir = true)
+            checkFeedBeforeNextEpisode()
             listening?.checkpoint()
             handler.postDelayed(this, POSITION_SAVE_INTERVAL_MS)
         }
@@ -291,10 +298,14 @@ class RadioSessionCallback(
         // channel, restarting it with a fresh song: step past it instead.
         val stations = Dial.stations(songChannels(), library.channelIds, ChannelNames(emptyMap()))
             .filter { it.id in songIds || library.queue(it.id).isNotEmpty() }
-        val queue = Dial.step(stations, currentChannelId, delta)?.id?.let(::tune) ?: return false
-        player.setMediaItems(queue.items, 0, queue.startPositionMs)
-        player.prepare()
-        player.play()
+        val target = Dial.step(stations, currentChannelId, delta)?.id ?: return false
+        tuneAfterFeedCheck(target) { queue ->
+            if (queue != null) {
+                player.setMediaItems(queue.items, 0, queue.startPositionMs)
+                player.prepare()
+                player.play()
+            }
+        }
         return true
     }
 
@@ -315,15 +326,91 @@ class RadioSessionCallback(
         startIndex: Int,
         startPositionMs: Long,
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-        val queue = mediaItems.singleOrNull()
-            ?.let(ChannelRequest::channelId)
-            ?.let(::tune)
-            ?: return Futures.immediateFailedFuture(
-                IllegalArgumentException("Expected a single channel request for a known channel"),
-            )
-        return Futures.immediateFuture(
-            MediaSession.MediaItemsWithStartPosition(queue.items, 0, queue.startPositionMs),
-        )
+        val channelId = mediaItems.singleOrNull()?.let(ChannelRequest::channelId)
+            ?: return Futures.immediateFailedFuture(IllegalArgumentException("Expected a single channel request"))
+        val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+        tuneAfterFeedCheck(channelId) { queue ->
+            if (queue == null) {
+                result.setException(IllegalArgumentException("Unknown channel, or a newer tune came first"))
+            } else {
+                result.set(MediaSession.MediaItemsWithStartPosition(queue.items, 0, queue.startPositionMs))
+            }
+        }
+        return result
+    }
+
+    /** Counts tunes, so one still waiting for a feed check gives way to a newer one. */
+    private var tuneGeneration = 0
+
+    /**
+     * [tune]s to [channelId] and hands [onTuned] the queue (null for an unknown channel). If the
+     * channel would start with an episode whose feed needs checking ([feedCheckOnTune]), the tune
+     * waits for that first, at most [FEED_CHECK_WAIT_MS]; a newer tune meanwhile wins, and this
+     * one gets null.
+     */
+    private fun tuneAfterFeedCheck(channelId: String, onTuned: (Queue?) -> Unit) {
+        val generation = ++tuneGeneration
+        val check = feedCheckOnTune(channelId)
+        if (check == null) {
+            onTuned(tune(channelId))
+            return
+        }
+        scope.launch {
+            awaitFeedCheck(check.first, check.second, path = "tune")
+            onTuned(if (generation == tuneGeneration) tune(channelId) else null)
+        }
+    }
+
+    /**
+     * The feed check to wait for before tuning to [channelId]: the episode it would start with right
+     * away (a podcast-only channel's first, or a music podcast due on a song channel), when its show
+     * is kept in sync with its feed and the feed is stale. Overlay episodes are checked as they start.
+     */
+    private fun feedCheckOnTune(channelId: String): Pair<String, Job>? {
+        val library = podcasts.library.value
+        val first = library.queue(channelId).firstOrNull() ?: return null
+        if (repository.channel(channelId) != null) {
+            val podcastPlaying = overlay?.isActive == true || currentEpisodeId != null
+            val soloDue = overlay != null && library.pausesMusic(first.id) && schedule.dueOnRetune(clock(), podcastPlaying)
+            if (!soloDue) return null
+        }
+        return podcasts.checkFeedBeforePlaying(first.id)?.let { first.id to it }
+    }
+
+    /** Waits up to [FEED_CHECK_WAIT_MS] for [job], then logs how it went. Playback goes ahead either way. */
+    private suspend fun awaitFeedCheck(episodeId: String, job: Job, path: String) {
+        val startedMs = clock()
+        val finished = withTimeoutOrNull(FEED_CHECK_WAIT_MS) { job.join() } != null
+        val removed = podcasts.library.value.episode(episodeId) == null
+        log(PodcastEvent.Kind.FEED_CHECK, episodeId, "path=$path waited_ms=${clock() - startedMs} finished=$finished removed=$removed")
+    }
+
+    /** Checks [episodeId]'s feed without holding anything up; if it's gone, the queue follows the library. */
+    private fun checkFeedAhead(episodeId: String, path: String) {
+        val job = podcasts.checkFeedBeforePlaying(episodeId) ?: return
+        log(PodcastEvent.Kind.FEED_CHECK, episodeId, "path=$path ahead=true")
+        job.invokeOnCompletion {
+            handler.post {
+                val removed = podcasts.library.value.episode(episodeId) == null
+                log(PodcastEvent.Kind.FEED_CHECK, episodeId, "path=$path ahead=true finished=true removed=$removed")
+            }
+        }
+    }
+
+    /**
+     * On a podcast-only channel, shortly before the playing episode ends: checks the next queued
+     * episode's feed, so one its feed has dropped leaves the queue before it comes up.
+     */
+    private fun checkFeedBeforeNextEpisode() {
+        val player = player ?: return
+        val channelId = currentChannelId ?: return
+        if (currentEpisodeId == null || repository.channel(channelId) != null) return
+        if (player.duration == C.TIME_UNSET || !player.hasNextMediaItem()) return
+        val speed = player.playbackParameters.speed.takeIf { it > 0f } ?: 1f
+        val remainingMs = ((player.duration - player.currentPosition) / speed).toLong()
+        if (remainingMs > FEED_CHECK_AHEAD_MS) return
+        val next = EpisodeMediaId.episodeId(player.getMediaItemAt(player.nextMediaItemIndex)) ?: return
+        checkFeedAhead(next, path = "next_episode")
     }
 
     /**
@@ -470,10 +557,23 @@ class RadioSessionCallback(
     private fun startOverlay(channelId: String, trigger: String) {
         val player = player ?: return
         val overlay = overlay ?: return
-        if (overlay.isActive) return
+        if (overlay.isActive || overlayFeedCheck) return
         val library = podcasts.library.value
         val episode = nextEpisode(channelId) ?: return nothingStarted("queue_empty", trigger, null)
         if (library.pausesMusic(episode.id)) return nothingStarted("pause_music_waits_for_boundary", trigger, episode.id)
+        val check = podcasts.checkFeedBeforePlaying(episode.id)
+        if (check != null) {
+            // Its feed first: the music plays on meanwhile, then whatever is next goes on (this
+            // episode, or the one after if the feed dropped it). The check is done by then, so
+            // this doesn't come back here.
+            overlayFeedCheck = true
+            scope.launch {
+                awaitFeedCheck(episode.id, check, path = "overlay")
+                overlayFeedCheck = false
+                if (currentChannelId == channelId && currentEpisodeId == null) startOverlay(channelId, "${trigger}_after_feed_check")
+            }
+            return
+        }
         episodeStarted(clock())
         nothingStartedReason = null
         val item = episodeItem(library, episode.id, channelId)
@@ -784,6 +884,9 @@ class RadioSessionCallback(
                 if (player.mediaItemCount > 1) player.removeMediaItems(1, player.mediaItemCount)
                 player.addMediaItem(episodeItem(library, solo.id, channel.id))
                 log(PodcastEvent.Kind.QUEUED_SOLO, solo.id, schedule.describe(clock()))
+                // It plays when the song ends; if its feed has dropped it by then, the library
+                // change re-runs this and something else takes the slot.
+                checkFeedAhead(solo.id, path = "solo")
             }
             return
         }
@@ -863,6 +966,12 @@ class RadioSessionCallback(
 
     private companion object {
         const val POSITION_SAVE_INTERVAL_MS = 15_000L
+
+        /** The longest playback waits for an episode's feed to be checked before it starts. */
+        const val FEED_CHECK_WAIT_MS = 5_000L
+
+        /** On a podcast-only channel, how long before an episode ends the next one's feed is checked. */
+        const val FEED_CHECK_AHEAD_MS = 45_000L
 
         /** How often, while playing, a song channel checks whether an episode is due part-way through a song. */
         const val SCHEDULE_CHECK_INTERVAL_MS = 500L

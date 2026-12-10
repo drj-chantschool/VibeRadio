@@ -140,6 +140,63 @@ class PodcastRepositoryTest {
     }
 
     @Test
+    fun `before playing, only a synced show's stale feed is checked, and what it dropped goes`() = runBlocking {
+        var now = 1_000L
+        var current = feed
+        val fetched = mutableListOf<String>()
+        val repo = PodcastRepository(
+            store = store,
+            fetcher = { url -> fetched += url; current },
+            downloader = downloader,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            ioDispatcher = Dispatchers.Unconfined,
+            clock = { now },
+            keepDownloaded = { 2 },
+        )
+        repo.subscribe(feedUrl)
+        fetched.clear()
+        val ep1 = EpisodeIds.of(feedUrl, "g1")
+        current = Feed("Show", feed.items.filter { it.guid != "g1" })
+        now += PodcastRepository.FEED_CHECK_FRESH_MS
+        // Not kept in sync: nothing is fetched.
+        assertEquals(null, repo.checkFeedBeforePlaying(ep1))
+        repo.setSyncWithFeed(feedUrl, true)
+        // Kept in sync and stale: fetched, and the dropped episode is gone.
+        repo.checkFeedBeforePlaying(ep1)!!.join()
+        assertEquals(listOf(feedUrl), fetched)
+        assertEquals(null, repo.library.value.episode(ep1))
+        // Just fetched: not again.
+        assertEquals(null, repo.checkFeedBeforePlaying(EpisodeIds.of(feedUrl, "g2")))
+        assertEquals(listOf(feedUrl), fetched)
+    }
+
+    @Test
+    fun `a failed check before playing changes nothing and isn't retried at once`() = runBlocking {
+        var now = 1_000L
+        var failing = false
+        var fetches = 0
+        val repo = PodcastRepository(
+            store = store,
+            fetcher = { fetches++; if (failing) throw IOException("offline") else feed },
+            downloader = downloader,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            ioDispatcher = Dispatchers.Unconfined,
+            clock = { now },
+            keepDownloaded = { 2 },
+        )
+        repo.subscribe(feedUrl)
+        repo.setSyncWithFeed(feedUrl, true)
+        val ep1 = EpisodeIds.of(feedUrl, "g1")
+        failing = true
+        now += PodcastRepository.FEED_CHECK_FRESH_MS
+        val before = repo.library.value
+        repo.checkFeedBeforePlaying(ep1)!!.join()
+        assertEquals(before, repo.library.value)
+        assertEquals(null, repo.checkFeedBeforePlaying(ep1))
+        assertEquals(2, fetches)
+    }
+
+    @Test
     fun `playable uri prefers the local copy`() = runBlocking {
         val repo = repository()
         repo.subscribe(feedUrl)
