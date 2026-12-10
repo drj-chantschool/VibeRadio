@@ -345,8 +345,9 @@ class RadioSessionCallback(
     /**
      * [tune]s to [channelId] and hands [onTuned] the queue (null for an unknown channel). If the
      * channel would start with an episode whose feed needs checking ([feedCheckOnTune]), the tune
-     * waits for that first, at most [FEED_CHECK_WAIT_MS]; a newer tune meanwhile wins, and this
-     * one gets null.
+     * waits for that first; if the check removed it, the episode now first is checked in turn
+     * (another show's feed: one feed removes all its own dropped episodes at once), all within
+     * [FEED_CHECK_WAIT_MS]. A newer tune meanwhile wins, and this one gets null.
      */
     private fun tuneAfterFeedCheck(channelId: String, onTuned: (Queue?) -> Unit) {
         val generation = ++tuneGeneration
@@ -356,7 +357,15 @@ class RadioSessionCallback(
             return
         }
         scope.launch {
-            awaitFeedCheck(check.first, check.second, path = "tune")
+            val deadline = clock() + FEED_CHECK_WAIT_MS
+            var next: Pair<String, Job>? = check
+            while (next != null && generation == tuneGeneration) {
+                val leftMs = deadline - clock()
+                if (leftMs <= 0) break
+                awaitFeedCheck(next.first, next.second, path = "tune", timeoutMs = leftMs)
+                // Null once the first episode's show has just been checked, so this ends.
+                next = feedCheckOnTune(channelId)
+            }
             onTuned(if (generation == tuneGeneration) tune(channelId) else null)
         }
     }
@@ -377,10 +386,10 @@ class RadioSessionCallback(
         return podcasts.checkFeedBeforePlaying(first.id)?.let { first.id to it }
     }
 
-    /** Waits up to [FEED_CHECK_WAIT_MS] for [job], then logs how it went. Playback goes ahead either way. */
-    private suspend fun awaitFeedCheck(episodeId: String, job: Job, path: String) {
+    /** Waits up to [timeoutMs] for [job], then logs how it went. Playback goes ahead either way. */
+    private suspend fun awaitFeedCheck(episodeId: String, job: Job, path: String, timeoutMs: Long = FEED_CHECK_WAIT_MS) {
         val startedMs = clock()
-        val finished = withTimeoutOrNull(FEED_CHECK_WAIT_MS) { job.join() } != null
+        val finished = withTimeoutOrNull(timeoutMs) { job.join() } != null
         val removed = podcasts.library.value.episode(episodeId) == null
         log(PodcastEvent.Kind.FEED_CHECK, episodeId, "path=$path waited_ms=${clock() - startedMs} finished=$finished removed=$removed")
     }
@@ -393,24 +402,28 @@ class RadioSessionCallback(
             handler.post {
                 val removed = podcasts.library.value.episode(episodeId) == null
                 log(PodcastEvent.Kind.FEED_CHECK, episodeId, "path=$path ahead=true finished=true removed=$removed")
+                // The episode that moved up in its place gets its check now, not at the next tick.
+                if (removed && path == NEXT_EPISODE_PATH) checkFeedBeforeNextEpisode()
             }
         }
     }
 
     /**
      * On a podcast-only channel, shortly before the playing episode ends: checks the next queued
-     * episode's feed, so one its feed has dropped leaves the queue before it comes up.
+     * episode's feed, so one its feed has dropped leaves the queue before it comes up. The next
+     * episode is read from the library, which the player's queue follows, so one just removed is
+     * passed over even before the queue catches up.
      */
     private fun checkFeedBeforeNextEpisode() {
         val player = player ?: return
         val channelId = currentChannelId ?: return
         if (currentEpisodeId == null || repository.channel(channelId) != null) return
-        if (player.duration == C.TIME_UNSET || !player.hasNextMediaItem()) return
+        if (player.duration == C.TIME_UNSET) return
         val speed = player.playbackParameters.speed.takeIf { it > 0f } ?: 1f
         val remainingMs = ((player.duration - player.currentPosition) / speed).toLong()
         if (remainingMs > FEED_CHECK_AHEAD_MS) return
-        val next = EpisodeMediaId.episodeId(player.getMediaItemAt(player.nextMediaItemIndex)) ?: return
-        checkFeedAhead(next, path = "next_episode")
+        val next = podcasts.library.value.queue(channelId).firstOrNull { it.id != currentEpisodeId } ?: return
+        checkFeedAhead(next.id, path = NEXT_EPISODE_PATH)
     }
 
     /**
@@ -972,6 +985,8 @@ class RadioSessionCallback(
 
         /** On a podcast-only channel, how long before an episode ends the next one's feed is checked. */
         const val FEED_CHECK_AHEAD_MS = 45_000L
+
+        const val NEXT_EPISODE_PATH = "next_episode"
 
         /** How often, while playing, a song channel checks whether an episode is due part-way through a song. */
         const val SCHEDULE_CHECK_INTERVAL_MS = 500L
