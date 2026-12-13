@@ -110,6 +110,20 @@ class PodcastSchedule(private val rule: () -> PodcastGapRule = { PodcastGapRule.
         }
     }
 
+    /**
+     * Whether the episode playing, if it ends after [contentMs] of content having played for
+     * [playedMs] in all, leaves no music gap, so the next episode follows straight on. For
+     * queueing a music podcast right after a music podcast ahead of time: the end of one playing
+     * by itself is a track boundary too. Only a rule with music gaps says so; with the tracks
+     * rule the next episode still waits for a song to end.
+     */
+    fun noGapAfterEpisode(contentMs: Long, playedMs: Long): Boolean {
+        if (!episodeActive) return false
+        val streak = (if (continuesStreak) streakMs else 0) + playedMs
+        val gap = rule().gapAfter(contentMs, streak)
+        return gap is Gap.Music && gap.musicMs == 0L
+    }
+
     /** A song just ended at [nowMs] and the next one starts. True if an episode may start here. */
     fun songBoundary(nowMs: Long): Boolean {
         if (episodeActive) return false

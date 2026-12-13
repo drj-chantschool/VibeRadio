@@ -277,6 +277,34 @@ class PodcastScheduleTest {
     }
 
     @Test
+    fun `ratio - a music podcast after one under the floor follows straight on`() {
+        // A 7 min 10 s music podcast at 0.05: 21.5 s of music is under the 30 s floor, so the
+        // next music podcast is queued right after it, not after the song that would follow.
+        val schedule = ratio(ratio = 0.05, floorSeconds = 30.0)
+        schedule.episodeStarted(0)
+        assertTrue(schedule.noGapAfterEpisode(430 * second, playedMs = 430 * second))
+        // Ends as predicted; the next one starts at once and continues the streak.
+        schedule.episodeEnded(430 * second, 430 * second, 430 * second)
+        schedule.episodeStarted(430 * second)
+        // 430 s more makes a 43 s gap: the music comes back after this one.
+        assertFalse(schedule.noGapAfterEpisode(430 * second, playedMs = 430 * second))
+        // 150 s more: 29 s, still under it.
+        assertTrue(schedule.noGapAfterEpisode(150 * second, playedMs = 150 * second))
+    }
+
+    @Test
+    fun `no gap after an episode only for a playing one under a music rule`() {
+        val ratio = ratio(ratio = 0.05, floorSeconds = 30.0)
+        assertFalse(ratio.noGapAfterEpisode(60 * second, 60 * second))
+        ratio.episodeStarted(0)
+        assertFalse(ratio.noGapAfterEpisode(20 * minute, 20 * minute))
+        // The tracks rule still waits for a song to end, even after a short episode.
+        val tracks = PodcastSchedule()
+        tracks.episodeStarted(0)
+        assertFalse(tracks.noGapAfterEpisode(60 * second, 60 * second))
+    }
+
+    @Test
     fun `ratio - zero tolerance means only the nominal time`() {
         val schedule = played(ratio(tolerancePercent = 0.0), 20 * minute)
         val nominal = 30 * minute
