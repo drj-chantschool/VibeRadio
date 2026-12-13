@@ -32,6 +32,7 @@ import app.viberadio.podcasts.PodcastSpeeds
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,6 +119,9 @@ class RadioSessionCallback(
 
     /** The last [PodcastSchedule.dueAtBoundary] answer, so the queue is topped up only when it changes. */
     private var dueAtBoundary = false
+
+    /** The last [noGapAfterCurrentEpisode] answer, likewise, while a music podcast plays by itself. */
+    private var followsStraightOn = false
 
     /** The first item of a fresh tune-in to a song channel is a track boundary. */
     private var tuneBoundary = false
@@ -539,10 +543,21 @@ class RadioSessionCallback(
         val now = clock()
         when {
             episodeId != null -> {
+                // A music podcast straight after another (no gap owed): the first one's end counts.
+                if (endedEpisode != null) {
+                    schedule.episodeEnded(endedDurationMs, episodePlayedMs(), now)
+                    log(PodcastEvent.Kind.END, endedEpisode, "mode=solo content_ms=$endedDurationMs")
+                    logWait("episode_ended")
+                }
                 episodeStarted(now)
                 nothingStartedReason = null
                 val saved = podcasts.library.value.startPositionOf(episodeId)
-                log(PodcastEvent.Kind.START, episodeId, "mode=solo trigger=${if (auto) "boundary" else "tune"} resume_ms=${saved ?: 0}")
+                val trigger = when {
+                    endedEpisode != null -> "after_episode"
+                    auto -> "boundary"
+                    else -> "tune"
+                }
+                log(PodcastEvent.Kind.START, episodeId, "mode=solo trigger=$trigger resume_ms=${saved ?: 0}")
             }
             endedEpisode != null -> {
                 schedule.episodeEnded(endedDurationMs, episodePlayedMs(), now)
@@ -564,11 +579,16 @@ class RadioSessionCallback(
     /**
      * Between boundaries on a song channel: starts the next episode over the song once the gap
      * rule says it can't wait for the song to end, and re-queues when whether one is due at the
-     * song's end changes (a music podcast takes the next song's place).
+     * song's end changes (a music podcast takes the next song's place). While a music podcast
+     * plays by itself, re-queues when whether the next one follows it straight on changes.
      */
     private fun checkSchedule() {
         val channelId = currentChannelId ?: return
-        if (repository.channel(channelId) == null || currentEpisodeId != null) return
+        if (repository.channel(channelId) == null) return
+        if (currentEpisodeId != null) {
+            if (noGapAfterCurrentEpisode() != followsStraightOn) topUpSongQueue()
+            return
+        }
         val now = clock()
         val songEndsAt = songEndsAt(now)
         if (schedule.startMidSong(now, songEndsAt)) startOverlay(channelId, trigger = "mid_song")
@@ -577,6 +597,20 @@ class RadioSessionCallback(
             dueAtBoundary = due
             topUpSongQueue()
         }
+    }
+
+    /**
+     * Whether the music podcast playing by itself will leave no gap when it ends (its played time
+     * by then: so far, plus what's left at its speed), so a music podcast can follow it straight on.
+     */
+    private fun noGapAfterCurrentEpisode(): Boolean {
+        val player = player ?: return false
+        if (currentEpisodeId == null || player.currentMediaItem == null) return false
+        val durationMs = player.duration
+        if (durationMs == C.TIME_UNSET || durationMs <= 0) return false
+        val leftMs = (durationMs - player.currentPosition).coerceAtLeast(0)
+        val speed = player.playbackParameters.speed.takeIf { it > 0f } ?: 1f
+        return schedule.noGapAfterEpisode(durationMs, episodePlayedMs() + (leftMs / speed).roundToLong())
     }
 
     /** When the song playing ends, on the wall clock; null if its length isn't known yet. */
@@ -898,9 +932,10 @@ class RadioSessionCallback(
 
     /**
      * On a song channel, drops the items already played from the player's list and queues what
-     * comes next: a music podcast's episode if one is due at the next track boundary (#2),
-     * otherwise songs, so [LOOKAHEAD] items follow the current one. Picks come from the channel
-     * as it is now, so learning changes apply from the next pick.
+     * comes next: a music podcast's episode if one is due at the next track boundary (#2), or
+     * straight after the music podcast playing if that one leaves no gap, otherwise songs, so
+     * [LOOKAHEAD] items follow the current one. Picks come from the channel as it is now, so
+     * learning changes apply from the next pick.
      */
     private fun topUpSongQueue() {
         val player = player ?: return
@@ -914,7 +949,9 @@ class RadioSessionCallback(
         val overlay = overlay
         val due = schedule.dueAtBoundary(songEndsAt(clock()))
         dueAtBoundary = due
-        val solo = if (overlay != null && !overlay.isActive && songPlaying && due) {
+        val straightOn = !songPlaying && noGapAfterCurrentEpisode()
+        followsStraightOn = straightOn
+        val solo = if (overlay != null && !overlay.isActive && (if (songPlaying) due else straightOn)) {
             nextEpisode(channel.id)?.takeIf { library.pausesMusic(it.id) }
         } else {
             null
