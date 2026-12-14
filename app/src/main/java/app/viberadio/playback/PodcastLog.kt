@@ -42,6 +42,12 @@ data class PodcastEvent(
         /** The wait is over, but no episode started; why. Logged once per wait. */
         NOTHING_STARTED,
 
+        /**
+         * The song channel had no episode left while one was due, so the radio retuned, as the
+         * song ended, to a station with one queued ([PodcastHop]).
+         */
+        HOP,
+
         /** A music podcast's episode was queued in place of the next song. */
         QUEUED_SOLO,
         START,
