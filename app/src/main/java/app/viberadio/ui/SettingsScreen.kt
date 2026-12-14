@@ -73,6 +73,7 @@ import app.viberadio.library.FolderNode
 import app.viberadio.library.FolderState
 import app.viberadio.library.FolderTree
 import app.viberadio.library.PodcastFolder
+import app.viberadio.podcasts.FeedRefreshSettings
 import app.viberadio.podcasts.PodcastDownloadSettings
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -186,6 +187,11 @@ fun SettingsScreen(
     /** Stop downloading once the kept episodes take this many bytes; null for no limit. */
     podcastStorageLimit: Long?,
     onPodcastStorageLimit: (Long?) -> Boolean,
+    /** Hours between background feed checks, and whether they wait for Wi-Fi. */
+    feedRefreshHours: Int = FeedRefreshSettings.DEFAULT_HOURS,
+    onFeedRefreshHours: (Int) -> Boolean = { true },
+    feedRefreshWifiOnly: Boolean = FeedRefreshSettings.DEFAULT_WIFI_ONLY,
+    onFeedRefreshWifiOnly: (Boolean) -> Unit = {},
     /** A one-off "download everything now" is running. */
     podcastPreloading: Boolean,
     onPodcastPreload: () -> Unit,
@@ -298,7 +304,7 @@ fun SettingsScreen(
                 }
                 SettingsPage.Podcasts -> {
                     SettingsHeader(stringResource(R.string.settings_podcasts), onBack = { page = SettingsPage.Root })
-                    PodcastSettingsList(debug.developerMode, podcastFolder, onPodcastFolder, podcastOrder, onPodcastOrder, podcastDownloads, onPodcastDownloads, podcastStorageLimit, onPodcastStorageLimit, podcastPreloading, onPodcastPreload, podcastGap, onSelectGapRule, onGapParam, onRestoreGap)
+                    PodcastSettingsList(debug.developerMode, podcastFolder, onPodcastFolder, podcastOrder, onPodcastOrder, podcastDownloads, onPodcastDownloads, podcastStorageLimit, onPodcastStorageLimit, feedRefreshHours, onFeedRefreshHours, feedRefreshWifiOnly, onFeedRefreshWifiOnly, podcastPreloading, onPodcastPreload, podcastGap, onSelectGapRule, onGapParam, onRestoreGap)
                 }
                 SettingsPage.Debug -> {
                     SettingsHeader(stringResource(R.string.settings_debug), onBack = { page = SettingsPage.Root })
@@ -1261,6 +1267,10 @@ private fun PodcastSettingsList(
     onDownloads: (Int) -> Boolean,
     storageLimit: Long?,
     onStorageLimit: (Long?) -> Boolean,
+    refreshHours: Int = FeedRefreshSettings.DEFAULT_HOURS,
+    onRefreshHours: (Int) -> Boolean = { true },
+    refreshWifiOnly: Boolean = FeedRefreshSettings.DEFAULT_WIFI_ONLY,
+    onRefreshWifiOnly: (Boolean) -> Unit = {},
     preloading: Boolean,
     onPreload: () -> Unit,
     settings: PodcastGapSettings,
@@ -1273,6 +1283,7 @@ private fun PodcastSettingsList(
     var editingDownloads by rememberSaveable { mutableStateOf(false) }
     var editingLimit by rememberSaveable { mutableStateOf(false) }
     var confirmingPreload by rememberSaveable { mutableStateOf(false) }
+    var editingRefresh by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val active = settings.active
     val defaults = PodcastGapRule.all.first { it.id == active.id }
@@ -1338,6 +1349,34 @@ private fun PodcastSettingsList(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
             )
+            Rule()
+            FigureRow(
+                label = stringResource(R.string.settings_podcast_refresh),
+                value = stringResource(R.string.settings_podcast_refresh_value, refreshHours),
+                isDefault = refreshHours == FeedRefreshSettings.DEFAULT_HOURS,
+                onClick = { editingRefresh = true },
+            )
+            Text(
+                stringResource(R.string.settings_podcast_refresh_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(value = refreshWifiOnly, role = Role.Switch, onValueChange = onRefreshWifiOnly)
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    stringResource(R.string.settings_podcast_refresh_wifi),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f).padding(end = 16.dp),
+                )
+                Switch(checked = refreshWifiOnly, onCheckedChange = null)
+            }
             Rule()
             Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
                 Text(
@@ -1463,6 +1502,20 @@ private fun PodcastSettingsList(
                 saved
             },
             onDismiss = { editingDownloads = false },
+        )
+    }
+
+    if (editingRefresh) {
+        val range = FeedRefreshSettings.RANGE
+        FigureDialog(
+            key = "podcast.refresh",
+            title = stringResource(R.string.settings_podcast_refresh),
+            unit = stringResource(R.string.settings_podcast_refresh_unit),
+            current = refreshHours.toString(),
+            default = FeedRefreshSettings.DEFAULT_HOURS.toString(),
+            invalidText = stringResource(R.string.settings_podcasts_invalid_whole, range.first.toString(), range.last.toString()),
+            onSave = { value -> value == Math.rint(value) && onRefreshHours(value.toInt()) },
+            onDismiss = { editingRefresh = false },
         )
     }
 
