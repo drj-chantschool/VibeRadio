@@ -74,6 +74,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * counts as a boundary; joining a song part-way doesn't, unless a podcast was playing when the
  * knob moved (the podcast carries on straight away). The schedule's waits are wall-clock;
  * podcast time for the gap is measured on [onAir], which runs only while this player plays.
+ *
+ * On a song channel with no episode left for it, when one is due and another station has one
+ * queued, the radio retunes there as the song ends ([PodcastHop], at most once an hour).
  */
 @OptIn(UnstableApi::class)
 class RadioSessionCallback(
@@ -140,6 +143,9 @@ class RadioSessionCallback(
 
     /** An overlay episode is waiting for its feed to be checked ([startOverlay]). */
     private var overlayFeedCheck = false
+
+    /** Moving to a station with an episode queued when this one has none ([hopTarget]). */
+    private val hop = PodcastHop()
 
     /** Why the last due episode didn't start, so it's logged once per wait, not every check. */
     private var nothingStartedReason: String? = null
@@ -360,11 +366,11 @@ class RadioSessionCallback(
      * (another show's feed: one feed removes all its own dropped episodes at once), all within
      * [FEED_CHECK_WAIT_MS]. A newer tune meanwhile wins, and this one gets null.
      */
-    private fun tuneAfterFeedCheck(channelId: String, onTuned: (Queue?) -> Unit) {
+    private fun tuneAfterFeedCheck(channelId: String, fresh: Boolean = false, onTuned: (Queue?) -> Unit) {
         val generation = ++tuneGeneration
         val check = feedCheckOnTune(channelId)
         if (check == null) {
-            onTuned(tune(channelId))
+            onTuned(tune(channelId, fresh))
             return
         }
         scope.launch {
@@ -377,7 +383,7 @@ class RadioSessionCallback(
                 // Null once the first episode's show has just been checked, so this ends.
                 next = feedCheckOnTune(channelId)
             }
-            onTuned(if (generation == tuneGeneration) tune(channelId) else null)
+            onTuned(if (generation == tuneGeneration) tune(channelId, fresh) else null)
         }
     }
 
@@ -439,12 +445,14 @@ class RadioSessionCallback(
 
     /**
      * Switches to [channelId] and returns the queue to put on the player, or null for an unknown
-     * channel. Call before the player gets the new items.
+     * channel. Call before the player gets the new items. [fresh]: a song channel starts at a
+     * track boundary with fresh picks rather than joining its last song ([tuneIn]).
      */
-    private fun tune(channelId: String): Queue? {
+    private fun tune(channelId: String, fresh: Boolean = false): Queue? {
         val podcastPlaying = overlay?.isActive == true || currentEpisodeId != null
         val now = clock()
-        val queue = tuneIn(channelId, podcastPlaying, podcastDue = schedule.dueOnRetune(now, podcastPlaying)) ?: return null
+        val queue = tuneIn(channelId, podcastPlaying, podcastDue = schedule.dueOnRetune(now, podcastPlaying), fresh = fresh)
+            ?: return null
         // Still on the old item here, so this keeps the place in an episode being tuned away from.
         savePosition()
         overlay?.episodeId?.let { log(PodcastEvent.Kind.STOP, it, "mode=overlay cause=tune") }
@@ -851,6 +859,12 @@ class RadioSessionCallback(
         val player = player ?: return false
         val channelId = currentChannelId ?: return false
         val songChannel = repository.channel(channelId)
+        if (songChannel != null && endedEpisode == null && play) {
+            hopTarget(channelId, boundaryAtMs = clock())?.let { target ->
+                hopTo(channelId, target)
+                return true
+            }
+        }
         val next = if (songChannel != null) {
             songQueue(planner.onExhausted(songChannel, songChannels()))
         } else {
@@ -883,18 +897,64 @@ class RadioSessionCallback(
     }
 
     /**
+     * The station to hop to from the song channel [channelId] at the track boundary at
+     * [boundaryAtMs] (when the song playing ends; null if not known), or null to stay
+     * ([PodcastHop]): only when an episode is due there, nothing is on air, the channel has no
+     * episode left, and another station on the dial has one.
+     */
+    private fun hopTarget(channelId: String, boundaryAtMs: Long?): String? {
+        val overlay = overlay ?: return null
+        if (overlay.isActive || overlayFeedCheck || currentEpisodeId != null) return null
+        val now = clock()
+        if (hop.coolingDown(now) || !schedule.dueAtBoundary(boundaryAtMs)) return null
+        val library = podcasts.library.value
+        if (library.queue(channelId).isNotEmpty()) return null
+        val songs = songChannels()
+        val songIds = songs.mapTo(HashSet()) { it.id }
+        val heads = Dial.stations(songs, library.channelIds, ChannelNames(emptyMap()))
+            .associate { it.id to library.queue(it.id).firstOrNull()?.id }
+        if (heads.values.all { it == null }) return null
+        val rank = library.upNext(Int.MAX_VALUE).withIndex().associate { (i, e) -> e.id to i }
+        val candidates = heads.map { (id, head) ->
+            PodcastHop.Candidate(id, songChannel = id in songIds, nextEpisodeRank = head?.let { rank[it] ?: Int.MAX_VALUE })
+        }
+        return hop.target(channelId, candidates, now)
+    }
+
+    /**
+     * The song on [fromId] has ended and [target] has the next episode: tunes there as a fresh
+     * tune-in (a track boundary, so the episode due starts with the first song, or a music
+     * podcast first by itself), as the knob would.
+     */
+    private fun hopTo(fromId: String, target: String) {
+        hop.hopped(clock())
+        val next = podcasts.library.value.queue(target).firstOrNull()?.id
+        log(PodcastEvent.Kind.HOP, next, "from=$fromId to=$target cooldown_ms=${PodcastHop.COOLDOWN_MS}")
+        joiningMediaId = null
+        fade?.stop()
+        tuneAfterFeedCheck(target, fresh = true) { queue ->
+            val player = player
+            if (queue != null && player != null) {
+                player.setMediaItems(queue.items, 0, queue.startPositionMs)
+                player.prepare()
+                player.play()
+            }
+        }
+    }
+
+    /**
      * The queue for tuning in to [channelId]: song channels join their last song if it's still on
-     * air. Otherwise it starts at a track boundary: a music podcast due on the channel
-     * ([podcastDue]: no music gap still owed) plays first, by itself.
+     * air, unless [fresh]. Otherwise it starts at a track boundary: a music podcast due on the
+     * channel ([podcastDue]: no music gap still owed) plays first, by itself.
      *
      * With [podcastPlaying] (an episode was playing when the knob moved) the podcast carries on
      * straight away instead of waiting for the joined song to end: a music podcast due on the
      * channel plays first in place of the join, and any other show starts over the joined song.
      */
-    private fun tuneIn(channelId: String, podcastPlaying: Boolean, podcastDue: Boolean): Queue? {
+    private fun tuneIn(channelId: String, podcastPlaying: Boolean, podcastDue: Boolean, fresh: Boolean = false): Queue? {
         songChannel(channelId)?.let { channel ->
             val planned = planner.upcoming(channel, 1 + LOOKAHEAD)
-            val tuneIn = liveRadio.tuneIn(channel, planned)
+            val tuneIn = if (fresh) LiveRadio.TuneIn(planned, resumeAtMs = null) else liveRadio.tuneIn(channel, planned)
             val library = podcasts.library.value
             val solo = library.queue(channel.id).firstOrNull()
                 ?.takeIf { podcastDue && library.pausesMusic(it.id) && overlay != null }
@@ -970,6 +1030,13 @@ class RadioSessionCallback(
         }
         // An episode queued earlier that's no longer due (e.g. "Pause music" turned off) makes way for songs.
         if (next != null && EpisodeMediaId.episodeId(next) != null) player.removeMediaItems(1, player.mediaItemCount)
+        // Hopping to another station as this song ends: nothing more from this channel, so the
+        // queue ends with the song and queueEnded tunes there (or carries on here, if the hop no
+        // longer applies by then).
+        if (songPlaying && due && hopTarget(channel.id, songEndsAt(clock())) != null) {
+            if (player.mediaItemCount > 1) player.removeMediaItems(1, player.mediaItemCount)
+            return
+        }
         val queued = (0 until player.mediaItemCount).mapNotNull { songTrack(channel.id, player.getMediaItemAt(it)) }.toSet()
         val missing = 1 + LOOKAHEAD - player.mediaItemCount
         if (missing > 0) player.addMediaItems(planner.upcoming(channel, missing, avoid = queued).map { songItem(channel, it) })
