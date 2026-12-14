@@ -171,6 +171,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setPodcastStorageLimit(bytes: Long?): Boolean = container.podcastDownloadSettings.setLimitBytes(bytes)
 
+    /** Hours between background feed checks. */
+    val feedRefreshHours: StateFlow<Int> = container.feedRefreshSettings.intervalHours
+
+    /** False, nothing changed, when outside the allowed range. */
+    fun setFeedRefreshHours(hours: Int): Boolean = container.feedRefreshSettings.setIntervalHours(hours)
+
+    /** Background feed checks only on an unmetered network. */
+    val feedRefreshWifiOnly: StateFlow<Boolean> = container.feedRefreshSettings.wifiOnly
+
+    fun setFeedRefreshWifiOnly(on: Boolean) = container.feedRefreshSettings.setWifiOnly(on)
+
     /** True while a one-off preload ("download everything now") is running. */
     val podcastPreloading: StateFlow<Boolean> = container.podcastRepository.preloading
 

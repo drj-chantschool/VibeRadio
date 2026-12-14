@@ -150,6 +150,8 @@ class MainActivity : ComponentActivity() {
         val podcastDownloads by viewModel.podcastDownloads.collectAsStateWithLifecycle()
         val podcastOrder by viewModel.podcastOrder.collectAsStateWithLifecycle()
         val podcastStorageLimit by viewModel.podcastStorageLimit.collectAsStateWithLifecycle()
+        val feedRefreshHours by viewModel.feedRefreshHours.collectAsStateWithLifecycle()
+        val feedRefreshWifiOnly by viewModel.feedRefreshWifiOnly.collectAsStateWithLifecycle()
         val podcastPreloading by viewModel.podcastPreloading.collectAsStateWithLifecycle()
         val separation by viewModel.separation.collectAsStateWithLifecycle()
         val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
@@ -229,6 +231,10 @@ class MainActivity : ComponentActivity() {
             onPodcastOrder = viewModel::setPodcastOrder,
             podcastStorageLimit = podcastStorageLimit,
             onPodcastStorageLimit = viewModel::setPodcastStorageLimit,
+            feedRefreshHours = feedRefreshHours,
+            onFeedRefreshHours = viewModel::setFeedRefreshHours,
+            feedRefreshWifiOnly = feedRefreshWifiOnly,
+            onFeedRefreshWifiOnly = viewModel::setFeedRefreshWifiOnly,
             podcastPreloading = podcastPreloading,
             onPodcastPreload = viewModel::preloadPodcasts,
             podcastGap = podcastGap,

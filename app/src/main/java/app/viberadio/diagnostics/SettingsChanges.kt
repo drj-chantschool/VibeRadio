@@ -152,6 +152,11 @@ object SettingsFlattener {
         "podcasts.storage_limit_bytes" to (limitBytes?.toString() ?: ""),
     )
 
+    fun feedRefresh(intervalHours: Int, wifiOnly: Boolean): Map<String, String> = mapOf(
+        "podcasts.refresh_interval_hours" to intervalHours.toString(),
+        "podcasts.refresh_wifi_only" to wifiOnly.toString(),
+    )
+
     fun diagnostics(developerMode: Boolean, nightly: Boolean): Map<String, String> = mapOf(
         "diagnostics.developer_mode" to developerMode.toString(),
         "diagnostics.nightly_export" to nightly.toString(),

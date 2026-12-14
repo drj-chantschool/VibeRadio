@@ -194,6 +194,11 @@
     <string name="settings_podcast_order_hint">When shows share a priority, their episodes are mixed rather than played show by show: by publication date (oldest first), or by time left to listen (shortest first). Tap to switch.</string>
     <string name="settings_podcast_downloads">Episodes kept on the device</string>
     <string name="settings_podcast_downloads_hint">How many upcoming episodes are downloaded ahead, so they play without a connection and show their length. 0 streams everything. Played episodes are never kept.</string>
+    <string name="settings_podcast_refresh">Check feeds every</string>
+    <string name="settings_podcast_refresh_value">%1$d h</string>
+    <string name="settings_podcast_refresh_unit">hours</string>
+    <string name="settings_podcast_refresh_hint">How often new episodes are looked for in the background. Android may run the check a little later, when the phone is idle.</string>
+    <string name="settings_podcast_refresh_wifi">Only on Wi-Fi</string>
     <string name="settings_podcast_limit">Storage limit</string>
     <string name="settings_podcast_limit_none">None</string>
     <string name="settings_podcast_limit_hint">Stop downloading once the kept episodes take this much space. Downloads go to the lesser of this and the number above.</string>

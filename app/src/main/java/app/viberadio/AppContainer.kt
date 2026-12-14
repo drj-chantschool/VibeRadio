@@ -14,6 +14,8 @@ import app.viberadio.feedback.ListeningClock
 import app.viberadio.feedback.PlayHistory
 import app.viberadio.features.AudioFeatureJob
 import app.viberadio.podcasts.FeedRefreshJob
+import app.viberadio.podcasts.FeedRefreshSettings
+import app.viberadio.podcasts.PrefsFeedRefreshStore
 import app.viberadio.features.AudioFeatures
 import app.viberadio.features.ExcerptDecoder
 import app.viberadio.features.FeatureModels
@@ -171,7 +173,20 @@ class AppContainer(context: Context) {
         appScope.launch { podcastDownloadSettings.count.drop(1).collect { podcastRepository.resyncDownloads() } }
     }
 
-    init { FeedRefreshJob.schedule(appContext) }
+    /** Settings → Podcasts: how often feeds are checked in the background, and whether only on Wi-Fi. */
+    val feedRefreshSettings = FeedRefreshSettings(
+        store = PrefsFeedRefreshStore(context),
+        scope = appScope,
+        ioDispatcher = Dispatchers.IO,
+    )
+
+    init {
+        appScope.launch {
+            feedRefreshSettings.awaitLoaded()
+            combine(feedRefreshSettings.intervalHours, feedRefreshSettings.wifiOnly) { h, w -> h to w }
+                .collect { (hours, wifi) -> FeedRefreshJob.schedule(appContext, hours, wifi) }
+        }
+    }
 
     /** A music gap between podcast episodes still owed, kept across restarts of the player. */
     val podcastWaitStore: PodcastWaitStore = PrefsPodcastWaitStore(context)
@@ -528,6 +543,7 @@ class AppContainer(context: Context) {
                 combine(libraryFolders.exclusions, podcastFolder.folder, SettingsFlattener::folders),
                 channelNames.names.map(SettingsFlattener::channelNames),
                 combine(podcastDownloadSettings.count, podcastDownloadSettings.limitBytes, SettingsFlattener::downloads),
+                combine(feedRefreshSettings.intervalHours, feedRefreshSettings.wifiOnly, SettingsFlattener::feedRefresh),
                 diagnosticsSettings.prefs.map { SettingsFlattener.diagnostics(it.developerMode, it.nightly) },
             ),
         ) { parts -> parts.fold(linkedMapOf<String, String>()) { all, part -> all.apply { putAll(part) } } }
@@ -538,6 +554,7 @@ class AppContainer(context: Context) {
                 libraryFolders.awaitExclusions()
                 podcastFolder.awaitFolder()
                 podcastDownloadSettings.awaitLoaded()
+                feedRefreshSettings.awaitLoaded()
                 diagnosticsSettings.await()
             }
             delay(SETTINGS_QUIET_MS)
