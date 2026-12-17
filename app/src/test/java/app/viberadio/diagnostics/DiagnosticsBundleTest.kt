@@ -241,7 +241,7 @@ class DiagnosticsBundleTest {
         assertTrue(lines[0].startsWith("at_ms,at_local,setting,from,to,playing,channel_id,media_id,title,track_hash,level_lufs,peak,gain_db,target_lufs,"))
         assertEquals(
             "5000,1969-12-31T19:00:05-05:00,audio.mixing_factor_db,-10.0,-12.0,true,breeze,track:7,\"A, song\",hashA," +
-                "-21.5,0.9,3.5,-18.0,e2,Show,Second,-19.0,1.0,-10.0,graphic",
+                "-21.5,0.9,3.5,-18.0,false,e2,Show,Second,-19.0,1.0,-10.0,graphic",
             lines[1],
         )
         assertTrue(files().getValue("summary.json").text.contains("\"settings_changes\": 1"))
