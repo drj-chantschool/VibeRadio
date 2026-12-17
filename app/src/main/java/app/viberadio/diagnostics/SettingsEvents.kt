@@ -45,26 +45,29 @@ data class PlayerSnapshot(
 )
 
 /**
- * The user used the settings panel: [KIND_OPENED] when it opened, [KIND_CHANGED] when something
- * in it changed (a drag or a burst of edits counts once). Which setting isn't recorded; the
- * export's settings.json says what they are afterwards.
+ * The user used the settings panel: [KIND_OPENED] when it opened, [KIND_CHANGED] for each setting
+ * that changed in it (a drag or a burst of edits counts once, as its first and last value).
  */
 data class SettingsEvent(
     /** Wall clock. */
     val atMs: Long,
     val kind: String,
+    /** For a change: the setting as a dotted path (`audio.compressor.enabled`), see [ValueDiff]; empty for an opening. */
+    val setting: String = "",
+    val from: String = "",
+    val to: String = "",
     val now: NowPlaying = NowPlaying(),
 ) {
     companion object {
         const val KIND_OPENED = "opened"
         const val KIND_CHANGED = "changed"
-        private const val COLUMNS = 17
+        private const val COLUMNS = 20
 
         /** One tab-separated line, without the newline; tabs and newlines in text become spaces. */
         fun encode(e: SettingsEvent): String {
             val n = e.now
             return listOf(
-                e.atMs.toString(), e.kind,
+                e.atMs.toString(), e.kind, e.setting, e.from, e.to,
                 n.playing.toString(), n.channelId.orEmpty(), n.mediaId.orEmpty(), n.title.orEmpty(), n.songHash.orEmpty(),
                 n.levelLufs.text(), n.peak.text(), n.gainDb.text(),
                 n.overlayEpisodeId.orEmpty(), n.overlayLufs.text(), n.overlayGainDb.text(),
@@ -79,22 +82,25 @@ data class SettingsEvent(
             return SettingsEvent(
                 atMs = p[0].toLongOrNull() ?: return null,
                 kind = p[1].ifEmpty { return null },
+                setting = p[2],
+                from = p[3],
+                to = p[4],
                 now = NowPlaying(
-                    playing = p[2] == "true",
-                    channelId = p[3].ifEmpty { null },
-                    mediaId = p[4].ifEmpty { null },
-                    title = p[5].ifEmpty { null },
-                    songHash = p[6].ifEmpty { null },
-                    levelLufs = p[7].toFloatOrNull(),
-                    peak = p[8].toFloatOrNull(),
-                    gainDb = p[9].toFloatOrNull(),
-                    overlayEpisodeId = p[10].ifEmpty { null },
-                    overlayLufs = p[11].toFloatOrNull(),
-                    overlayGainDb = p[12].toFloatOrNull(),
-                    mixDb = p[13].toFloatOrNull() ?: 0f,
-                    separation = p[14].ifEmpty { null },
-                    targetLufs = p[15].toFloatOrNull(),
-                    compressor = p[16] == "true",
+                    playing = p[5] == "true",
+                    channelId = p[6].ifEmpty { null },
+                    mediaId = p[7].ifEmpty { null },
+                    title = p[8].ifEmpty { null },
+                    songHash = p[9].ifEmpty { null },
+                    levelLufs = p[10].toFloatOrNull(),
+                    peak = p[11].toFloatOrNull(),
+                    gainDb = p[12].toFloatOrNull(),
+                    overlayEpisodeId = p[13].ifEmpty { null },
+                    overlayLufs = p[14].toFloatOrNull(),
+                    overlayGainDb = p[15].toFloatOrNull(),
+                    mixDb = p[16].toFloatOrNull() ?: 0f,
+                    separation = p[17].ifEmpty { null },
+                    targetLufs = p[18].toFloatOrNull(),
+                    compressor = p[19] == "true",
                 ),
             )
         }

@@ -329,7 +329,7 @@ object DiagnosticsBundle {
 
     private fun settingsEvents(events: List<SettingsEvent>, library: PodcastLibrary, utcOffsetMinutes: Int) = Csv.table(
         listOf(
-            "at_ms", "at_local", "event",
+            "at_ms", "at_local", "event", "setting", "from", "to",
             "playing", "channel_id", "media_id", "title", "track_hash",
             "level_lufs", "peak", "gain_db", "target_lufs", "compressor_on",
             "overlay_episode_id", "overlay_show", "overlay_episode_title", "overlay_level_lufs", "overlay_gain_db",
@@ -339,7 +339,7 @@ object DiagnosticsBundle {
             val n = e.now
             val episode = n.overlayEpisodeId?.let(library::episode)
             listOf(
-                e.atMs, local(e.atMs, utcOffsetMinutes), e.kind,
+                e.atMs, local(e.atMs, utcOffsetMinutes), e.kind, e.setting, e.from, e.to,
                 n.playing, n.channelId, n.mediaId, n.title, n.songHash,
                 n.levelLufs, n.peak, n.gainDb, n.targetLufs, n.compressor,
                 n.overlayEpisodeId, episode?.let { library.podcast(it.feedUrl)?.title }, episode?.title, n.overlayLufs, n.overlayGainDb,
@@ -398,7 +398,7 @@ object DiagnosticsBundle {
         - crashes.txt: the app's own crash log, newest 10 kept: per uncaught exception, its local time, app version, thread and full stack trace. Absent if the app hasn't crashed since it started keeping one
         - exit_reasons.csv: why the app's processes ended, newest first, as Android keeps it (Android 11 and later; empty before): reason (`CRASH`, `CRASH_NATIVE`, `ANR`, `LOW_MEMORY`, `SIGNALED`, `USER_REQUESTED`, ...), exit status or signal, importance when it ended (100 foreground, 125 foreground service, 400 cached), memory (kB) and the platform's description. It also shows what crashes.txt can't: low-memory kills and native crashes
         - podcast_events.csv: the podcast scheduling log on song channels, oldest first (newest 5,000 to 10,000 kept): tunes, the wait after each tune or episode (`detail`, times relative to the event), each song boundary and whether an episode was due, episode starts (`mode=overlay` over the music or `solo` for a music podcast), ends and failures, and why a due episode didn't start. `on_air_ms` is the clock the schedule runs on; it restarts with the service (`service_start`). `at_local` uses the export's UTC offset
-        - settings_events.csv: each time the settings panel was opened (`opened`) and each time something in it was changed (`changed`; a drag or a burst of edits counts once, a second after it settles), oldest first, the last six months (at most 100,000 rows). Which setting isn't recorded; settings.json has the values as exported. Each row says what was on air at that moment: `playing`, the channel, the item (`media_id`, `title`, `track_hash` for songs) and what leveling did to it (`level_lufs` and `peak` as measured, `gain_db` the fixed gain at the target in effect, empty if not measured yet, when 0 dB is applied; `compressor_on`), the `overlay_*` columns for a podcast over the music, `mix_db` the mixing factor applied to the music and `separation_eq` the module in effect. Line up `at_ms` with feedback.csv and podcast_events.csv
+        - settings_events.csv: each time the settings panel was opened (`opened`) and each setting changed in it (`changed`, one row per setting; a drag or a burst of edits is one row from its first value to its last, a second after it settles), oldest first, the last six months (at most 100,000 rows). `setting` is a dotted path (`audio.mixingFactorDb`, `audio.compressor.enabled`, `audio.musicTone.bandsDb[5]`, `separation_eq.selected`, `channel_names.custom.breeze`), `from` and `to` the old and new value as the app prints them. Each row says what was on air at that moment: `playing`, the channel, the item (`media_id`, `title`, `track_hash` for songs) and what leveling did to it (`level_lufs` and `peak` as measured, `gain_db` the fixed gain at the target in effect, empty if not measured yet, when 0 dB is applied; `compressor_on`), the `overlay_*` columns for a podcast over the music, `mix_db` the mixing factor applied to the music and `separation_eq` the module in effect. Line up `at_ms` with feedback.csv and podcast_events.csv
     """.trimIndent() + "\n"
 }
 
