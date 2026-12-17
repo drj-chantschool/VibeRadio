@@ -4,6 +4,7 @@ import app.viberadio.dial.ChannelNames
 import app.viberadio.library.FolderExclusions
 import app.viberadio.library.PodcastFolder
 import app.viberadio.playback.PodcastGapSettings
+import app.viberadio.playback.RollingLogFile
 import app.viberadio.playback.audio.AudioSettings
 import app.viberadio.playback.audio.SeparationSettings
 import app.viberadio.playback.audio.ToneBands
@@ -38,6 +39,8 @@ data class NowPlaying(
     val separation: String? = null,
     /** The leveling target in effect, LUFS. */
     val targetLufs: Float? = null,
+    /** The optional compressor was switched on (its figures are `audio.compressor.*` in the settings). */
+    val compressor: Boolean = false,
 )
 
 /** What a [app.viberadio.playback.PlaybackService] player holds at an instant, before [NowPlaying] adds the leveling figures. */
@@ -59,7 +62,9 @@ data class SettingsChange(
     val now: NowPlaying = NowPlaying(),
 ) {
     companion object {
-        private const val COLUMNS = 18
+        /** Rows from before the compressor column had one less. */
+        private const val COLUMNS = 19
+        private const val COLUMNS_V1 = 18
 
         /** One tab-separated line, without the newline; tabs and newlines in text become spaces. */
         fun encode(c: SettingsChange): String {
@@ -69,14 +74,14 @@ data class SettingsChange(
                 n.playing.toString(), n.channelId.orEmpty(), n.mediaId.orEmpty(), n.title.orEmpty(), n.songHash.orEmpty(),
                 n.levelLufs.text(), n.peak.text(), n.gainDb.text(),
                 n.overlayEpisodeId.orEmpty(), n.overlayLufs.text(), n.overlayGainDb.text(),
-                n.mixDb.toString(), n.separation.orEmpty(), n.targetLufs.text(),
+                n.mixDb.toString(), n.separation.orEmpty(), n.targetLufs.text(), n.compressor.toString(),
             ).joinToString("\t") { it.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ') }
         }
 
         /** The change on [line], or null if it isn't one. */
         fun decode(line: String): SettingsChange? {
             val p = line.split('\t')
-            if (p.size != COLUMNS) return null
+            if (p.size != COLUMNS && p.size != COLUMNS_V1) return null
             return SettingsChange(
                 atMs = p[0].toLongOrNull() ?: return null,
                 key = p[1].ifEmpty { return null },
@@ -97,6 +102,7 @@ data class SettingsChange(
                     mixDb = p[15].toFloatOrNull() ?: 0f,
                     separation = p[16].ifEmpty { null },
                     targetLufs = p[17].toFloatOrNull(),
+                    compressor = p.getOrNull(18) == "true",
                 ),
             )
         }
@@ -172,29 +178,18 @@ object SettingsFlattener {
 }
 
 /**
- * The settings-change log on disk: one [SettingsChange.encode] line per change. Keeps the newest
- * [keep]; the file is cut back to them once it holds twice as many.
+ * The settings-change log on disk: one [SettingsChange.encode] line per change, kept for about
+ * six months (at most [maxLines]), see [RollingLogFile].
  */
-class FileSettingsChangeStore(private val file: File, private val keep: Int = 5_000) {
-    private var lines = -1
+class FileSettingsChangeStore(
+    file: File,
+    maxLines: Int = RollingLogFile.DEFAULT_MAX_LINES,
+    maxAgeMs: Long = RollingLogFile.SIX_MONTHS_MS,
+    clock: () -> Long = System::currentTimeMillis,
+) {
+    private val log = RollingLogFile(file, maxLines, maxAgeMs, clock)
 
-    @Synchronized
-    fun readAll(): List<SettingsChange> {
-        if (!file.exists()) return emptyList()
-        return file.readLines().mapNotNull(SettingsChange::decode)
-    }
+    fun readAll(): List<SettingsChange> = log.readLines().mapNotNull(SettingsChange::decode)
 
-    @Synchronized
-    fun append(changes: List<SettingsChange>) {
-        if (changes.isEmpty()) return
-        file.parentFile?.mkdirs()
-        if (lines < 0) lines = if (file.exists()) file.readLines().size else 0
-        file.appendText(changes.joinToString("") { SettingsChange.encode(it) + "\n" })
-        lines += changes.size
-        if (lines >= 2 * keep) {
-            val kept = file.readLines().takeLast(keep)
-            file.writeText(kept.joinToString("") { "$it\n" })
-            lines = kept.size
-        }
-    }
+    fun append(changes: List<SettingsChange>) = log.append(changes.map(SettingsChange::encode))
 }

@@ -529,6 +529,7 @@ class AppContainer(context: Context) {
             mixDb = if (mix.podcastOverMusic) settings.mixingFactorDb else 0f,
             separation = separationInEffect(),
             targetLufs = target,
+            compressor = settings.compressor.enabled,
         )
     }
 
@@ -604,6 +605,8 @@ class AppContainer(context: Context) {
                 separation = separationSettings.settings.value,
                 podcastGap = podcastGapSettings.settings.value,
                 resumeOnBluetooth = bluetoothSettings.awaitResumeOnConnect(),
+                podcastSettings = SettingsFlattener.downloads(podcastDownloadSettings.count.value, podcastDownloadSettings.limitBytes.value) +
+                    SettingsFlattener.feedRefresh(feedRefreshSettings.intervalHours.value, feedRefreshSettings.wifiOnly.value),
                 libraryFolders = libraryFolders.awaitExclusions(),
                 podcastFolder = podcastFolder.awaitFolder().path,
                 channelNames = ChannelLineup.ids.map { id ->

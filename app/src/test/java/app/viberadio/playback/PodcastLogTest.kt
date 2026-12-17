@@ -29,13 +29,13 @@ class PodcastLogTest {
     @Test
     fun `the store keeps the newest events once it holds twice as many`() {
         val file = tempFile()
-        val store = FilePodcastEventStore(file, keep = 3)
+        val store = FilePodcastEventStore(file, maxLines = 3, maxAgeMs = Long.MAX_VALUE)
         repeat(5) { store.append(PodcastEvent(it.toLong(), 0, null, "boundary")) }
         assertEquals(listOf<Long>(0, 1, 2, 3, 4), store.readAll().map { it.atMs })
         store.append(PodcastEvent(5, 0, null, "boundary"))
         assertEquals(listOf<Long>(3, 4, 5), store.readAll().map { it.atMs })
         // A new store on the same file counts what's there.
-        val reopened = FilePodcastEventStore(file, keep = 3)
+        val reopened = FilePodcastEventStore(file, maxLines = 3, maxAgeMs = Long.MAX_VALUE)
         repeat(3) { reopened.append(PodcastEvent(6L + it, 0, null, "boundary")) }
         assertEquals(listOf<Long>(6, 7, 8), reopened.readAll().map { it.atMs })
     }

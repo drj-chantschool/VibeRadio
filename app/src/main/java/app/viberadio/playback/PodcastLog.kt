@@ -100,31 +100,20 @@ data class PodcastEvent(
 }
 
 /**
- * The podcast event log on disk: one [PodcastEvent.encode] line per event. Keeps the newest
- * [keep] events; the file is cut back to them once it holds twice as many.
+ * The podcast event log on disk: one [PodcastEvent.encode] line per event, kept for about six
+ * months (at most [maxLines]), see [RollingLogFile].
  */
-class FilePodcastEventStore(private val file: File, private val keep: Int = 5_000) {
-    /** Lines in the file, once counted. */
-    private var lines = -1
+class FilePodcastEventStore(
+    file: File,
+    maxLines: Int = RollingLogFile.DEFAULT_MAX_LINES,
+    maxAgeMs: Long = RollingLogFile.SIX_MONTHS_MS,
+    clock: () -> Long = System::currentTimeMillis,
+) {
+    private val log = RollingLogFile(file, maxLines, maxAgeMs, clock)
 
-    @Synchronized
-    fun readAll(): List<PodcastEvent> {
-        if (!file.exists()) return emptyList()
-        return file.readLines().mapNotNull(PodcastEvent::decode)
-    }
+    fun readAll(): List<PodcastEvent> = log.readLines().mapNotNull(PodcastEvent::decode)
 
-    @Synchronized
-    fun append(event: PodcastEvent) {
-        file.parentFile?.mkdirs()
-        if (lines < 0) lines = if (file.exists()) file.readLines().size else 0
-        file.appendText(PodcastEvent.encode(event) + "\n")
-        lines++
-        if (lines >= 2 * keep) {
-            val kept = file.readLines().takeLast(keep)
-            file.writeText(kept.joinToString("") { "$it\n" })
-            lines = kept.size
-        }
-    }
+    fun append(event: PodcastEvent) = log.append(listOf(PodcastEvent.encode(event)))
 }
 
 /** Writes [PodcastEvent]s on [ioDispatcher], in the order they're added, without blocking the caller. */

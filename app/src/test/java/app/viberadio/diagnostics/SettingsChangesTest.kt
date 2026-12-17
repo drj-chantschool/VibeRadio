@@ -66,7 +66,7 @@ class SettingsChangesTest {
     fun `changes round-trip, with tabs and newlines flattened`() {
         val change = SettingsChange(
             1_000, "channel_name.breeze", "The Breeze", "Da\twn\nx",
-            NowPlaying(true, "breeze", "track:1", "Song", "h", -20f, 0.5f, 2f, "e1", -18f, 0f, -10f, "graphic", -18f),
+            NowPlaying(true, "breeze", "track:1", "Song", "h", -20f, 0.5f, 2f, "e1", -18f, 0f, -10f, "graphic", -18f, true),
         )
         assertEquals(change.copy(to = "Da wn x"), SettingsChange.decode(SettingsChange.encode(change)))
         val bare = SettingsChange(1, "audio.ramp_ms", "1500", "2000")
@@ -78,10 +78,16 @@ class SettingsChangesTest {
     @Test
     fun `the store keeps the newest changes once it holds twice as many`() {
         val file = Files.createTempDirectory("settings-changes").toFile().resolve("c.tsv")
-        val store = FileSettingsChangeStore(file, keep = 3)
+        val store = FileSettingsChangeStore(file, maxLines = 3, maxAgeMs = Long.MAX_VALUE)
         store.append((0 until 5).map { SettingsChange(it.toLong(), "k", "a", "b") })
         assertEquals(listOf<Long>(0, 1, 2, 3, 4), store.readAll().map { it.atMs })
         store.append(listOf(SettingsChange(5, "k", "a", "b")))
         assertEquals(listOf<Long>(3, 4, 5), store.readAll().map { it.atMs })
+    }
+
+    @Test
+    fun `rows written before the compressor column still read`() {
+        val old = SettingsChange.encode(SettingsChange(1, "audio.ramp_ms", "1500", "2000")).substringBeforeLast('\t')
+        assertEquals(SettingsChange(1, "audio.ramp_ms", "1500", "2000"), SettingsChange.decode(old))
     }
 }
