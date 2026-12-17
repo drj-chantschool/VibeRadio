@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.viberadio.VibeRadioApp
 import app.viberadio.R
 import app.viberadio.bluetooth.BluetoothPermission
 import app.viberadio.diagnostics.DevModeUnlock
@@ -69,9 +68,6 @@ class MainActivity : ComponentActivity() {
                 val pager = rememberPagerState(pageCount = { if (detailEpisode != null) 3 else 2 })
                 val scope = rememberCoroutineScope()
                 var settingsOpen by rememberSaveable { mutableStateOf(false) }
-                // For diagnostics: when the settings panel is up.
-                val container = (application as VibeRadioApp).container
-                LaunchedEffect(settingsOpen) { container.settingsOpen.value = settingsOpen }
                 // The one show open on the podcast page. Held here, not on the page, so leaving
                 // the page closes it even though the pager drops the page once it's off screen.
                 var openShow by rememberSaveable { mutableStateOf<String?>(null) }

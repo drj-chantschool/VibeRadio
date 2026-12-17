@@ -78,10 +78,11 @@ import app.viberadio.diagnostics.CrashRecorder
 import app.viberadio.diagnostics.DiagnosticsExporter
 import app.viberadio.diagnostics.DiagnosticsSettings
 import app.viberadio.diagnostics.DiagnosticsSnapshot
-import app.viberadio.diagnostics.FileSettingsEventStore
+import app.viberadio.diagnostics.FileSettingsChangeStore
 import app.viberadio.diagnostics.NowPlaying
 import app.viberadio.diagnostics.PlayerSnapshot
-import app.viberadio.diagnostics.SettingsEvent
+import app.viberadio.diagnostics.SettingsChange
+import app.viberadio.diagnostics.SettingsFlattener
 import app.viberadio.diagnostics.NightlyExportJob
 import app.viberadio.diagnostics.PrefsDiagnosticsStore
 import app.viberadio.library.AudioPermission
@@ -94,7 +95,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -498,11 +498,8 @@ class AppContainer(context: Context) {
     @Volatile
     var playerSnapshot: (() -> PlayerSnapshot?)? = null
 
-    /** Whether the settings panel is showing; set by the UI. */
-    val settingsOpen = MutableStateFlow(false)
-
-    /** Settings-panel events for diagnostics, one tab-separated line each. */
-    private val settingsEventStore = FileSettingsEventStore(File(context.filesDir, "settings_events.tsv"))
+    /** Settings changes for diagnostics, one tab-separated line each. */
+    private val settingsChangeStore = FileSettingsChangeStore(File(context.filesDir, "settings_changes.tsv"))
 
     /** What was playing, and what leveling and mixing were doing to it, now. Main thread. */
     private fun nowPlaying(): NowPlaying {
@@ -532,53 +529,44 @@ class AppContainer(context: Context) {
             mixDb = if (mix.podcastOverMusic) settings.mixingFactorDb else 0f,
             separation = separationInEffect(),
             targetLufs = target,
-            compressor = settings.compressor.enabled,
         )
     }
 
     init {
-        // The first version of this log kept one row per setting; it is replaced by settings_events.tsv.
-        File(context.filesDir, "settings_changes.tsv").delete()
-        fun record(kind: String, at: Long, now: NowPlaying) {
-            runCatching { settingsEventStore.append(SettingsEvent(at, kind, now)) }
-        }
-        // The panel opening.
-        appScope.launch {
-            settingsOpen.filter { it }.collect {
-                val at = System.currentTimeMillis()
-                val now = nowPlaying()
-                withContext(Dispatchers.IO) { record(SettingsEvent.KIND_OPENED, at, now) }
-            }
-        }
-        // Anything in the panel changing, whatever it is: every holder's value is compared as it is,
-        // and one second after the last change of a burst (a drag) it counts once. Values arriving
-        // while the panel is shut (loading at start) aren't the user's.
-        val everything = combine(
+        // Every setting, flattened; a change that stays put for a second is logged with what was on air.
+        val flat = combine(
             listOf(
-                audioSettings.settings,
-                separationSettings.settings,
-                podcastGapSettings.settings,
-                bluetoothSettings.resumeOnConnect,
-                libraryFolders.exclusions,
-                podcastFolder.folder,
-                channelNames.names,
-                podcastDownloadSettings.count,
-                podcastDownloadSettings.limitBytes,
-                feedRefreshSettings.intervalHours,
-                feedRefreshSettings.wifiOnly,
-                diagnosticsSettings.prefs.map { it.developerMode to it.nightly },
+                audioSettings.settings.map(SettingsFlattener::audio),
+                separationSettings.settings.map(SettingsFlattener::separation),
+                podcastGapSettings.settings.map(SettingsFlattener::podcastGap),
+                bluetoothSettings.resumeOnConnect.map(SettingsFlattener::bluetooth),
+                combine(libraryFolders.exclusions, podcastFolder.folder, SettingsFlattener::folders),
+                channelNames.names.map(SettingsFlattener::channelNames),
+                combine(podcastDownloadSettings.count, podcastDownloadSettings.limitBytes, SettingsFlattener::downloads),
+                combine(feedRefreshSettings.intervalHours, feedRefreshSettings.wifiOnly, SettingsFlattener::feedRefresh),
+                diagnosticsSettings.prefs.map { SettingsFlattener.diagnostics(it.developerMode, it.nightly) },
             ),
-        ) { it.toList() }
+        ) { parts -> parts.fold(linkedMapOf<String, String>()) { all, part -> all.apply { putAll(part) } } }
         appScope.launch {
-            var previous: List<Any?>? = null
-            everything.collectLatest { latest ->
-                val before = previous
-                previous = latest
-                if (before == null || before == latest || !settingsOpen.value) return@collectLatest
+            // Saved values arrive after the defaults; start from them so loading isn't logged as a change.
+            withTimeoutOrNull(SCAN_WAIT_MS) {
+                bluetoothSettings.awaitResumeOnConnect()
+                libraryFolders.awaitExclusions()
+                podcastFolder.awaitFolder()
+                podcastDownloadSettings.awaitLoaded()
+                feedRefreshSettings.awaitLoaded()
+                diagnosticsSettings.await()
+            }
+            delay(SETTINGS_QUIET_MS)
+            var baseline: Map<String, String> = flat.first()
+            flat.collectLatest { latest ->
+                if (latest == baseline) return@collectLatest
                 val at = System.currentTimeMillis()
                 val now = nowPlaying()
                 delay(SETTINGS_QUIET_MS)
-                withContext(NonCancellable + Dispatchers.IO) { record(SettingsEvent.KIND_CHANGED, at, now) }
+                val changes = SettingsFlattener.diff(baseline, latest).map { (key, from, to) -> SettingsChange(at, key, from, to, now) }
+                baseline = latest
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { settingsChangeStore.append(changes) } }
             }
         }
     }
@@ -636,7 +624,7 @@ class AppContainer(context: Context) {
                 podcasts = podcasts,
                 downloadedEpisodes = podcastRepository.downloaded.value,
                 podcastEvents = runCatching { podcastLog.readAll() }.getOrDefault(emptyList()),
-                settingsEvents = runCatching { settingsEventStore.readAll() }.getOrDefault(emptyList()),
+                settingsChanges = runCatching { settingsChangeStore.readAll() }.getOrDefault(emptyList()),
                 audioFeatures = audioFeatures.snapshot(),
                 crashLog = CrashRecorder.forApp(appContext).read(),
                 exitReasons = CrashRecorder.exitReasons(appContext),
