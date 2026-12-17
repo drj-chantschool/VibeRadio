@@ -4,7 +4,7 @@ import java.io.File
 
 /**
  * A tab-separated log file that keeps what the last [maxAgeMs] produced, and never more than
- * [maxLines] lines: diagnostics look for signals over months (#2). A line's time is the first
+ * [maxLines] lines: the settings-change log looks for signals over months. A line's time is the first
  * tab-separated field, in wall-clock milliseconds; a line without one is kept until the line cap
  * drops it. The file is trimmed when it is first appended to after opening, once it holds twice
  * [maxLines], and every [TRIM_EVERY] appends, so a log of a few lines a minute is rewritten about
