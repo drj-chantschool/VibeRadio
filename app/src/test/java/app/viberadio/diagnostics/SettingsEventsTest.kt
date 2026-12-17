@@ -10,10 +10,10 @@ class SettingsEventsTest {
     @Test
     fun `events round-trip, with tabs and newlines in text flattened`() {
         val event = SettingsEvent(
-            1_000, SettingsEvent.KIND_CHANGED, "channel_names.custom.breeze", "", "Da\tn",
-            now = NowPlaying(true, "breeze", "track:1", "So\tng\nx", "h", -20f, 0.5f, 2f, "e1", -18f, 0f, -10f, "graphic", -18f, true),
+            1_000, SettingsEvent.KIND_CHANGED,
+            NowPlaying(true, "breeze", "track:1", "So\tng\nx", "h", -20f, 0.5f, 2f, "e1", -18f, 0f, -10f, "graphic", -18f, true),
         )
-        assertEquals(event.copy(to = "Da n", now = event.now.copy(title = "So ng x")), SettingsEvent.decode(SettingsEvent.encode(event)))
+        assertEquals(event.copy(now = event.now.copy(title = "So ng x")), SettingsEvent.decode(SettingsEvent.encode(event)))
         val bare = SettingsEvent(1, SettingsEvent.KIND_OPENED)
         assertEquals(bare, SettingsEvent.decode(SettingsEvent.encode(bare)))
     }

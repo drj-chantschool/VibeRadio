@@ -82,7 +82,6 @@ import app.viberadio.diagnostics.FileSettingsEventStore
 import app.viberadio.diagnostics.NowPlaying
 import app.viberadio.diagnostics.PlayerSnapshot
 import app.viberadio.diagnostics.SettingsEvent
-import app.viberadio.diagnostics.ValueDiff
 import app.viberadio.diagnostics.NightlyExportJob
 import app.viberadio.diagnostics.PrefsDiagnosticsStore
 import app.viberadio.library.AudioPermission
@@ -95,7 +94,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.drop
@@ -541,53 +539,46 @@ class AppContainer(context: Context) {
     init {
         // The first version of this log kept one row per setting; it is replaced by settings_events.tsv.
         File(context.filesDir, "settings_changes.tsv").delete()
-        fun record(event: SettingsEvent) {
-            runCatching { settingsEventStore.append(event) }
+        fun record(kind: String, at: Long, now: NowPlaying) {
+            runCatching { settingsEventStore.append(SettingsEvent(at, kind, now)) }
         }
         // The panel opening.
         appScope.launch {
             settingsOpen.filter { it }.collect {
                 val at = System.currentTimeMillis()
                 val now = nowPlaying()
-                withContext(Dispatchers.IO) { record(SettingsEvent(at, SettingsEvent.KIND_OPENED, now = now)) }
+                withContext(Dispatchers.IO) { record(SettingsEvent.KIND_OPENED, at, now) }
             }
         }
-        // Anything in the panel changing: each holder's value is compared as it is, and
-        // [ValueDiff] names the field that differs. A second after the last change of a burst (a
-        // drag) the changes are logged once, first value to last. Values arriving while the panel
-        // is shut (loading at start) aren't the user's, and just move the baseline.
-        val holders: List<Pair<String, Flow<Any?>>> = listOf(
-            "audio" to audioSettings.settings,
-            "separation_eq" to separationSettings.settings,
-            "podcast_gap" to podcastGapSettings.settings,
-            "bluetooth.resume_on_connect" to bluetoothSettings.resumeOnConnect,
-            "library.folders" to libraryFolders.exclusions,
-            "podcasts.folder" to podcastFolder.folder,
-            "channel_names" to channelNames.names,
-            "podcasts.keep_downloaded" to podcastDownloadSettings.count,
-            "podcasts.storage_limit_bytes" to podcastDownloadSettings.limitBytes,
-            "podcasts.refresh_interval_hours" to feedRefreshSettings.intervalHours,
-            "podcasts.refresh_wifi_only" to feedRefreshSettings.wifiOnly,
-            "diagnostics" to diagnosticsSettings.prefs.map { mapOf("developer_mode" to it.developerMode, "nightly" to it.nightly) },
-        )
-        val everything = combine(holders.map { it.second }) { it.toList() }
+        // Anything in the panel changing, whatever it is: every holder's value is compared as it is,
+        // and one second after the last change of a burst (a drag) it counts once. Values arriving
+        // while the panel is shut (loading at start) aren't the user's.
+        val everything = combine(
+            listOf(
+                audioSettings.settings,
+                separationSettings.settings,
+                podcastGapSettings.settings,
+                bluetoothSettings.resumeOnConnect,
+                libraryFolders.exclusions,
+                podcastFolder.folder,
+                channelNames.names,
+                podcastDownloadSettings.count,
+                podcastDownloadSettings.limitBytes,
+                feedRefreshSettings.intervalHours,
+                feedRefreshSettings.wifiOnly,
+                diagnosticsSettings.prefs.map { it.developerMode to it.nightly },
+            ),
+        ) { it.toList() }
         appScope.launch {
-            var baseline: List<Any?>? = null
+            var previous: List<Any?>? = null
             everything.collectLatest { latest ->
-                if (baseline == null || !settingsOpen.value) {
-                    baseline = latest
-                    return@collectLatest
-                }
-                if (latest == baseline) return@collectLatest
+                val before = previous
+                previous = latest
+                if (before == null || before == latest || !settingsOpen.value) return@collectLatest
                 val at = System.currentTimeMillis()
                 val now = nowPlaying()
                 delay(SETTINGS_QUIET_MS)
-                val before = baseline ?: return@collectLatest
-                baseline = latest
-                val events = holders.indices.flatMap { i ->
-                    ValueDiff.changes(holders[i].first, before[i], latest[i])
-                }.map { (setting, from, to) -> SettingsEvent(at, SettingsEvent.KIND_CHANGED, setting, from, to, now) }
-                withContext(NonCancellable + Dispatchers.IO) { events.forEach(::record) }
+                withContext(NonCancellable + Dispatchers.IO) { record(SettingsEvent.KIND_CHANGED, at, now) }
             }
         }
     }

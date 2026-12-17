@@ -74,7 +74,7 @@ class DiagnosticsBundleTest {
         ),
         settingsEvents = listOf(
             SettingsEvent(
-                5_000, SettingsEvent.KIND_CHANGED, "audio.mixingFactorDb", "-10.0", "-12.0",
+                5_000, SettingsEvent.KIND_CHANGED,
                 NowPlaying(
                     playing = true, channelId = "breeze", mediaId = "track:7", title = "A, song", songHash = "hashA",
                     levelLufs = -21.5f, peak = 0.9f, gainDb = 3.5f, overlayEpisodeId = "e2", overlayLufs = -19f,
@@ -238,9 +238,9 @@ class DiagnosticsBundleTest {
     @Test
     fun `settings events carry what was on air and name the overlay episode`() {
         val lines = files().getValue("settings_events.csv").text.trim().lines()
-        assertTrue(lines[0].startsWith("at_ms,at_local,event,setting,from,to,playing,channel_id,media_id,title,track_hash,level_lufs,peak,gain_db,target_lufs,compressor_on,"))
+        assertTrue(lines[0].startsWith("at_ms,at_local,event,playing,channel_id,media_id,title,track_hash,level_lufs,peak,gain_db,target_lufs,compressor_on,"))
         assertEquals(
-            "5000,1969-12-31T19:00:05-05:00,changed,audio.mixingFactorDb,-10.0,-12.0,true,breeze,track:7,\"A, song\",hashA," +
+            "5000,1969-12-31T19:00:05-05:00,changed,true,breeze,track:7,\"A, song\",hashA," +
                 "-21.5,0.9,3.5,-18.0,true,e2,Show,Second,-19.0,1.0,-10.0,graphic",
             lines[1],
         )
