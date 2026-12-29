@@ -87,6 +87,8 @@ import app.viberadio.R
 import app.viberadio.podcasts.PodcastPriority
 import app.viberadio.podcasts.PodcastSkipIntro
 import app.viberadio.podcasts.PodcastSpeeds
+import app.viberadio.podcasts.SHOW_EPISODES_SHOWN
+import app.viberadio.podcasts.newestEpisodes
 import app.viberadio.ui.theme.VibeRadioTheme
 import java.time.Instant
 import java.time.ZoneId
@@ -132,6 +134,8 @@ fun PodcastScreen(
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
     var info by rememberSaveable { mutableStateOf<String?>(null) }
+    // "Show all" lasts while its show stays open.
+    var allEpisodes by rememberSaveable(openShow) { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     // Closing the show open before can carry the one just opened off screen: bring it back.
@@ -231,10 +235,6 @@ fun PodcastScreen(
                                     ) { onSetSyncWithFeed(show.feedUrl, it) }
                                 }
                             }
-                            item(key = "hint:" + show.feedUrl) { Faint(stringResource(R.string.podcasts_mark_hint)) }
-                            items(show.episodes, key = { "ep:" + it.id }) { episode ->
-                                EpisodeRow(episode, onTogglePlayed, onMarkOlderPlayed)
-                            }
                             item(key = "remove:" + show.feedUrl) {
                                 if (show.local) {
                                     // It comes back with the next scan; the folder setting is what removes it.
@@ -242,6 +242,20 @@ fun PodcastScreen(
                                 } else {
                                     TextButton(onClick = { confirmRemove = show.feedUrl }) {
                                         Text(stringResource(R.string.podcasts_remove_show))
+                                    }
+                                }
+                            }
+                            item(key = "hint:" + show.feedUrl) { Faint(stringResource(R.string.podcasts_mark_hint)) }
+                            val listed =
+                                if (allEpisodes) show.episodes
+                                else newestEpisodes(show.episodes, SHOW_EPISODES_SHOWN) { it.publishedMs }
+                            items(listed, key = { "ep:" + it.id }) { episode ->
+                                EpisodeRow(episode, onTogglePlayed, onMarkOlderPlayed)
+                            }
+                            if (listed.size < show.episodes.size) {
+                                item(key = "all:" + show.feedUrl) {
+                                    TextButton(onClick = { allEpisodes = true }) {
+                                        Text(stringResource(R.string.podcasts_show_all, show.episodes.size))
                                     }
                                 }
                             }

@@ -74,6 +74,7 @@
     <string name="podcasts_info_save">Save</string>
     <string name="podcasts_info_saving">Checking…</string>
     <string name="podcasts_info_close">Close</string>
+    <string name="podcasts_show_all">Show all (%1$d)</string>
     <string name="podcasts_remove_show">Remove show</string>
     <string name="podcasts_folder_show">From a folder on this device. Choose a different folder, or none, in Settings → Podcasts.</string>
     <string name="podcasts_remove_title">Remove %1$s?</string>
