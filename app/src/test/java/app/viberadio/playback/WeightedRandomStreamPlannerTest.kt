@@ -59,8 +59,8 @@ class WeightedRandomStreamPlannerTest {
     }
 
     @Test
-    fun `a song never heard counts as last heard one cycle ago`() {
-        assertEquals(1.0, weight(planner(), channel.tracks[0]), 1e-9)
+    fun `a song never heard counts as last heard three cycles ago`() {
+        assertEquals(3.0.pow(1.5), weight(planner(), channel.tracks[0]), 1e-9)
     }
 
     @Test

@@ -45,8 +45,9 @@ fun StreamPlanner.upcoming(channel: Channel, count: Int, avoid: Set<Track> = emp
  *   (song listening time, so time away doesn't age everything alike). Just played → 0, so no
  *   immediate repeats; it grows without limit, so nothing is starved. Capped at [capCycles]
  *   cycles (a cycle = the channel's total running time) so a song returning to a channel after a
- *   long absence (seasonal, a "Wrong channel" move) doesn't jump the line. A song never heard on
- *   the listening clock counts as last heard one cycle ago, i.e. due about now.
+ *   long absence (seasonal, a "Wrong channel" move) doesn't jump the line.
+ *   A song never heard on the listening clock counts as last heard [NEVER_HEARD_CYCLES] cycles
+ *   ago, so new songs surface well ahead of ones heard about a cycle ago.
  * - `p`: the song's [preference] (#14), floored at [PREFERENCE_FLOOR]. Play frequency is roughly
  *   proportional to p, whatever k: a weight `q × age^k` gives a mean gap between plays that goes
  *   as `q^(-1/(k+1))`, so `q = p^(k+1)` makes the gap go as 1/p. (Without the extra factor of p,
@@ -87,7 +88,8 @@ class WeightedRandomStreamPlanner(
         val now = listeningNow()
         return candidates.map { track ->
             // Clock behind the record (e.g. a crash lost a checkpoint): treat as just played.
-            val age = lastHeardAt(track)?.let { (now - it).coerceAtLeast(0).toDouble() } ?: cycle
+            val age = lastHeardAt(track)?.let { (now - it).coerceAtLeast(0).toDouble() }
+                ?: (NEVER_HEARD_CYCLES * cycle)
             val p = preference(track).coerceAtLeast(PREFERENCE_FLOOR)
             // Ages in cycles keep the numbers small; only the ratios matter.
             p * (p * age.coerceAtMost(cap) / cycle).pow(exponent)
@@ -101,6 +103,8 @@ class WeightedRandomStreamPlanner(
         const val DEFAULT_CAP_CYCLES = 20.0
 
         const val PREFERENCE_FLOOR = 0.1
+
+        const val NEVER_HEARD_CYCLES = 3.0
 
         /** Tracks with missing or tiny durations still count for something in the cycle. */
         const val MIN_TRACK_MS = 60_000L
